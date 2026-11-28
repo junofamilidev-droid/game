@@ -1,62 +1,69 @@
 extends SceneTree
 ## Test d'équilibrage headless :
 ##   godot --headless --path . --script res://tests/balance_test.gd
-## Fait jouer une stratégie « passive » et une stratégie « active » sur plusieurs graines.
+## Fait jouer une stratégie passive et une stratégie d'expansion sur plusieurs graines.
 
 const Sim := preload("res://scripts/simulation.gd")
+const D := preload("res://scripts/data.gd")
+const Bot := preload("res://tests/bot.gd")
+
+var verbose := OS.get_cmdline_user_args().has("--verbose")
 
 
 func _init() -> void:
 	var ok := true
 	for strategy in ["passive", "active"]:
-		var results: Array = []
-		for seed_value in range(8):
-			results.append(_play(strategy, seed_value, 600))
-		print("%-8s %s" % [strategy, results])
-		if strategy == "active":
-			for r in results:
-				ok = ok and r.begins_with("victoire")
-	_test_save_roundtrip()
-	print("OK" if ok else "ÉCHEC : la stratégie active devrait gagner")
+		var lines: Array = []
+		for seed_value in range(6):
+			var r := _play(strategy, seed_value, 700)
+			lines.append(r.text)
+			if strategy == "active" and not r.won:
+				ok = false
+		print("%-8s\n  %s" % [strategy, "\n  ".join(lines)])
+	ok = _test_save_roundtrip() and ok
+	print("OK" if ok else "ÉCHEC")
 	quit(0 if ok else 1)
 
 
-func _play(strategy: String, seed_value: int, max_days: int) -> String:
+func _play(strategy: String, seed_value: int, max_days: int) -> Dictionary:
 	var sim := Sim.new(seed_value)
+	var first_win := 0
 	for i in range(max_days):
 		if strategy == "active":
-			_active_turn(sim)
+			Bot.turn(sim)
 		sim.advance_day()
+		if verbose and seed_value == 0 and strategy == "active" and i % 25 == 0:
+			_dump(sim)
 		if sim.game_over:
-			return "faillite j%d" % sim.day
-		if sim.victory:
-			return "victoire j%d" % sim.day
-	return "j%d %s rep %d" % [sim.day, Sim.format_money(sim.cash), sim.reputation]
+			return {"won": false, "text": "faillite j%d" % sim.day}
+		if first_win == 0 and (sim.victories.fortune or sim.victories.domination or sim.victories.monopole):
+			first_win = sim.day
+	var wins: Array = sim.victories.keys().filter(func(k): return sim.victories[k])
+	var alive: Array = sim.rivals().map(func(f): return "%s:%d" % [f.name.left(6), sim.shops_of(f.id).size()])
+	return {"won": first_win > 0, "text": "1re victoire j%d %s | valeur %s | part %d%% | %d boutiques | rivaux %s" % [
+		first_win, wins, Sim.format_money(sim.company_value()), sim.city_share * 100,
+		sim.player_shops().size(), alive]}
 
 
-func _active_turn(sim) -> void:
-	for id in Sim.PRODUCT_ORDER:
-		if not sim.unlocked[id] and sim.cash > Sim.PRODUCTS[id].unlock * 2.0:
-			sim.unlock_product(id)
-		sim.set_plan(id, int(ceil(sim.expected_demand(id) * 1.08)))
-	sim.set_marketing(clampf(sim.cash / 100.0, 0.0, 250.0))
-	while sim.planned_labor() > sim.capacity() and sim.cash > 2000.0:
-		sim.hire("baker")
-	while sim.expected_customers() * 1.1 > sim.service_capacity() and sim.cash > 2000.0:
-		sim.hire("seller")
-	if sim.oven_level + 1 < Sim.OVEN_LEVELS.size() and sim.cash > Sim.OVEN_LEVELS[sim.oven_level + 1].cost * 1.5 \
-			and sim.planned_labor() > sim.capacity() * 0.8:
-		sim.upgrade_oven()
-	if sim.shop_level + 1 < Sim.SHOP_LEVELS.size() and sim.cash > Sim.SHOP_LEVELS[sim.shop_level + 1].cost * 1.4:
-		sim.upgrade_shop()
+func _dump(sim) -> void:
+	print("   j%d cash %s val %s part %d%% rep %d boutiques %d formation %d | %s" % [sim.day,
+		Sim.format_money(sim.cash()), Sim.format_money(sim.company_value()), sim.city_share * 100,
+		sim.firms[0].reputation, sim.player_shops().size(), sim.training,
+		sim.rivals().map(func(f): return "%s %d %s" % [f.name.left(6), sim.shops_of(f.id).size(), Sim.format_money(f.cash)])])
 
 
-func _test_save_roundtrip() -> void:
+func _test_save_roundtrip() -> bool:
 	var a := Sim.new(42)
-	for i in range(30):
+	for i in range(40):
 		a.advance_day()
-	var json := JSON.stringify(a.to_dict())
+	var path := "user://test_save.bin"
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_var(a.to_dict())
+	f.close()
 	var b := Sim.new(1)
-	b.from_dict(JSON.parse_string(json))
-	assert(b.day == a.day and is_equal_approx(b.cash, a.cash) and b.plan.baguette == a.plan.baguette)
-	print("sauvegarde : OK (jour %d)" % b.day)
+	var ok: bool = b.from_dict(FileAccess.open(path, FileAccess.READ).get_var())
+	ok = ok and b.day == a.day and is_equal_approx(b.cash(), a.cash()) and b.shops.size() == a.shops.size()
+	ok = ok and typeof(b.shops[0].bakers) == TYPE_INT
+	b.advance_day()
+	print("sauvegarde : %s (jour %d, %d boutiques)" % ["OK" if ok else "ÉCHEC", b.day, b.shops.size()])
+	return ok
