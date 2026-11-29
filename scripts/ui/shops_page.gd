@@ -6,6 +6,7 @@ const Market := preload("res://scripts/market.gd")
 const Staff := preload("res://scripts/staff.gd")
 const Expansion := preload("res://scripts/expansion.gd")
 const ShareBar := preload("res://scripts/ui/share_bar.gd")
+const Autopilot := preload("res://scripts/autopilot.gd")
 
 const SEG_COLORS := {"presses": Color("7fb2e5"), "familles": Color("e0a458"), "gourmets": Color("c98bdb"),
 	"touristes": Color("6cc08b")}
@@ -25,8 +26,8 @@ func shop() -> Dictionary:
 func structure_key() -> String:
 	var sh := shop()
 	var ids: Array = sim().player_shops().map(func(x): return str(x.id))
-	return "%d|%s|%s|%s|%s|%d|%d|%d" % [sh.id, ",".join(ids), sh.catalog, sh.position, sim().unlocked.values(),
-		sh.level, sim().season_index(), int(Staff.has_role(sh, "gerant"))]
+	return "%d|%s|%s|%s|%s|%d|%d|%s" % [sh.id, ",".join(ids), sh.catalog, sh.position, sim().unlocked.values(),
+		sh.level, sim().season_index(), Autopilot.flags(sh).values() if not sh.franchise else []]
 
 
 func build() -> void:
@@ -60,6 +61,29 @@ func build() -> void:
 	if sh.franchise:
 		_franchise_view(sh)
 		return
+
+	# --- Pilotage automatique ---
+	var ap := K.panel("Pilotage automatique")
+	content.add_child(ap)
+	var apb := K.body(ap)
+	var aprow := K.hbox(16)
+	apb.add_child(aprow)
+	var flags: Dictionary = Autopilot.flags(sh)
+	var labels := {"production": ["Production", "Produit chaque jour la demande prévue + 10 %."],
+		"staff": ["Équipe", "Recrute quand l'équipe est débordée, se sépare des sureffectifs, augmente les employés démotivés."],
+		"prices": ["Prix", "Aligne les prix sur le prix jugé normal pour votre positionnement."],
+		"vitrine": ["Entretien de la vitrine", "Retire les produits hors saison et comble les places libres avec les recettes populaires du quartier. Ne touche pas à vos choix."]}
+	for key in ["production", "staff", "prices", "vitrine"]:
+		var cb := CheckButton.new()
+		cb.text = labels[key][0]
+		cb.tooltip_text = labels[key][1]
+		cb.set_pressed_no_signal(flags[key])
+		cb.add_theme_font_size_override("font_size", 13)
+		cb.toggled.connect(func(on):
+			flags[key] = on
+			main.refresh())
+		aprow.add_child(cb)
+	apb.add_child(K.note("Désactivez une case pour reprendre la main (survolez pour le détail).", K.MUTED, 12))
 
 	# --- Identité de la boutique ---
 	var top := K.hbox(10)
@@ -171,6 +195,9 @@ func build() -> void:
 		price.suffix = "€"
 		price.custom_minimum_size.x = w[1] - 8
 		price.set_value_no_signal(sh.prices[pid])
+		price.editable = not flags.prices
+		if flags.prices:
+			price.tooltip_text = "Prix gérés par le pilote automatique"
 		price.value_changed.connect(func(v): s.set_price(sh, pid, v); main.refresh())
 		row.add_child(price)
 		row.add_child(K.gap(8))
@@ -187,8 +214,8 @@ func build() -> void:
 		plan.max_value = 20000
 		plan.custom_minimum_size.x = w[5] - 8
 		plan.set_value_no_signal(sh.plan.get(pid, 0))
-		plan.editable = not manager
-		plan.tooltip_text = "Piloté par le gérant" if manager else "Quantité produite chaque jour (les invendus sont perdus)"
+		plan.editable = not flags.production
+		plan.tooltip_text = "Production gérée par le pilote automatique" if flags.production else "Quantité produite chaque jour (les invendus sont perdus)"
 		plan.value_changed.connect(func(v): s.set_plan(sh, pid, int(v)); main.refresh())
 		row.add_child(plan)
 		row.add_child(K.gap(8))
@@ -205,8 +232,10 @@ func build() -> void:
 			comp.text = "—" if best == INF else "%.2f €" % best
 			comp.add_theme_color_override("font_color", K.MUTED if best == INF or sh.prices[pid] <= best else K.BAD)
 			fc.text = str(int(round(fc_cache.get("demand", {}).get(pid, 0.0))))
-			if manager:
+			if flags.production:
 				plan.set_value_no_signal(sh.plan.get(pid, 0))
+			if flags.prices:
+				price.set_value_no_signal(sh.prices[pid])
 			var last: Dictionary = sh.last
 			sold.text = "%d / %d" % [last.sold.get(pid, 0), last.produced.get(pid, 0)] if last.has("sold") else "—"
 			var m: float = s.unit_margin(sh, pid)

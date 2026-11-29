@@ -19,6 +19,7 @@ static func turn(sim, strategy: String = "expert") -> void:
 		sim.resolve_decision(1 if sim.pending_decision.id == "entente" else 0)
 	_recipes(sim, expert)
 	for s in sim.own_shops():
+		s.auto = {"production": false, "staff": false, "prices": false, "vitrine": false}
 		if expert:
 			_tune_shop(sim, s)
 		else:

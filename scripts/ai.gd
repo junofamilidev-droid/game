@@ -90,7 +90,7 @@ static func _invest(sim, f: Dictionary, pers: Dictionary) -> void:
 			f.cash -= D.SHOP_LEVELS[s.level + 1].cost
 			s.level += 1
 			s.catalog = pers.catalog.slice(0, D.SHOP_LEVELS[s.level].slots + 1)
-			sim._say("%s agrandit sa boutique %s." % [f.name, sim.shop_label(s)], "event")
+			sim.say_about(s.district, "%s agrandit sa boutique %s." % [f.name, sim.shop_label(s)], "event")
 		if s.oven + 1 < D.OVEN_LEVELS.size() and s.ai_staff.bakers >= 3 and f.cash > D.OVEN_LEVELS[s.oven + 1].cost * 2.0:
 			f.cash -= D.OVEN_LEVELS[s.oven + 1].cost
 			s.oven += 1
@@ -104,7 +104,7 @@ static func _prune(sim, f: Dictionary) -> void:
 		if mine.size() > 1 or f.cash < 8000.0:
 			f.cash += sim.shop_value(s) * 0.4
 			sim.shops.erase(s)
-			sim._say("%s ferme sa boutique %s, pas assez rentable." % [f.name, sim.shop_label(s)], "event")
+			sim.say_about(s.district, "%s ferme sa boutique %s, pas assez rentable." % [f.name, sim.shop_label(s)], "event")
 			if sim.shops_of(f.id).is_empty():
 				f.alive = false
 				sim._say("%s quitte le marché." % f.name, "event")
@@ -147,7 +147,7 @@ static func _open(sim, f: Dictionary, dist: String, site: int) -> void:
 	var s: Dictionary = sim._open_shop_for(f.id, dist, site)
 	plan_production(sim, s)
 	staff(sim, s)
-	sim._say("%s ouvre une boutique : %s." % [f.name, sim.district_label(dist)], "event")
+	sim.say_about(dist, "%s ouvre une boutique : %s." % [f.name, sim.district_label(dist)], "event")
 
 
 # --- Rivalité ---------------------------------------------------------------
@@ -319,6 +319,7 @@ static func mergers(sim) -> void:
 				set_prices(sim, s, true)
 				kept += 1
 			target.alive = false
-			sim._say("%s absorbe %s (%d boutique(s))." % [buyer.name, target.name, kept], "event")
-			sim.notify("Fusion chez les concurrents", "%s rachète %s" % [buyer.name, target.name], "event")
+			if buyer.country in sim.player_countries():
+				sim._say("%s absorbe %s (%d boutique(s))." % [buyer.name, target.name, kept], "event")
+				sim.notify("Fusion chez les concurrents", "%s rachète %s" % [buyer.name, target.name], "event")
 			return

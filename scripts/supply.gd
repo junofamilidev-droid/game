@@ -152,8 +152,7 @@ static func restock(sim, city: String, needs: Dictionary) -> void:
 			continue
 		var sup = supplier(sim, ing)
 		if sim.rng.randf() > sup.reliability:
-			sim._say("%s n'a pas pu livrer %s à %s aujourd'hui." % [sup.name, D.INGREDIENTS[ing].name.to_lower(),
-				D.CITIES[city].name], "bad")
+			sim.stats.missed_deliveries = sim.stats.get("missed_deliveries", 0) + 1
 			continue
 		buy(sim, city, ing, ceilf(missing), false)
 

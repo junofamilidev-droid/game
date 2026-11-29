@@ -85,3 +85,30 @@ static func update_missions(sim) -> void:
 		sim.mission_index += 1
 		sim.notify("Objectif atteint : %s" % m.title, "Récompense : %s" % sim.format_money(m.reward), "good")
 		sim._say("Objectif « %s » atteint : +%s." % [m.title, sim.format_money(m.reward)], "good")
+
+
+const UI_TABS := {
+	"staff": ["Équipes", "Recrutez, formez et motivez vos employés. Le pilotage automatique s'occupe du nécessaire, mais un chef boulanger fait toute la différence."],
+	"market": ["Marché", "Explorez les quartiers : leur clientèle, les emplacements libres et le chiffre d'affaires que pourrait y faire une nouvelle boutique."],
+	"rivals": ["Rivaux", "Vos concurrents ont un patron et une rancune. Surveillez leur rivalité et, avec une étude de marché, leurs intentions."],
+	"contracts": ["Contrats", "Hôtels, cantines et bureaux proposent des livraisons quotidiennes : un volume régulier, mais des pénalités en cas de manque."],
+	"supply": ["Achats", "Choisissez vos fournisseurs (prix, qualité, fiabilité) et surveillez l'entrepôt : les ingrédients se périment."],
+	"expansion": ["Expansion", "Votre chemin vers l'empire : statuts, villes, pays, laboratoires centraux et franchises."],
+}
+
+
+static func update_ui(sim) -> void:
+	var m: int = sim.mission_index
+	var want := {
+		"staff": m >= 3 or sim.day >= 10,
+		"market": m >= 4 or sim.day >= 25,
+		"rivals": m >= 5 or sim.day >= 40 or sim.rivals().any(func(f): return f.rivalry >= 30.0),
+		"contracts": m >= 6 or sim.day >= 50,
+		"supply": m >= 7 or sim.day >= 35 or not sim.emergency_last.is_empty(),
+		"expansion": sim.tier >= 1 or m >= 7,
+	}
+	for k in want:
+		if want[k] and not sim.ui_unlocked.get(k, false):
+			sim.ui_unlocked[k] = true
+			sim.notify("Nouvel onglet : %s" % UI_TABS[k][0], UI_TABS[k][1], "event")
+			sim._say("Nouvel onglet disponible : %s. %s" % UI_TABS[k], "event")

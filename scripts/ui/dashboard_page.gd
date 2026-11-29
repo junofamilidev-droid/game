@@ -4,6 +4,7 @@ extends "res://scripts/ui/page.gd"
 const Chart := preload("res://scripts/ui/charts.gd")
 const C := preload("res://scripts/content.gd")
 const Expansion := preload("res://scripts/expansion.gd")
+const Alerts := preload("res://scripts/alerts.gd")
 
 
 func structure_key() -> String:
@@ -20,7 +21,7 @@ func build() -> void:
 	var kpis := K.hbox(10)
 	content.add_child(kpis)
 	_kpi(kpis, "Chiffre d'affaires d'hier", func(): return money(s.last_report.get("revenue", 0.0)), func(): return K.TEXT)
-	_kpi(kpis, "Résultat d'hier", func(): return money(s.last_report.get("profit", 0.0)),
+	_kpi(kpis, "Résultat d'exploitation d'hier", func(): return money(s.last_report.get("profit", 0.0)),
 		func(): return K.GOOD if s.last_report.get("profit", 0.0) >= 0 else K.BAD)
 	_kpi(kpis, "Part de marché (pays)", func(): return "%d %%" % int(round(s.country_share * 100)), func(): return K.ACCENT)
 	_kpi(kpis, "Valeur de l'entreprise", func(): return money(s.company_value()), func(): return K.TEXT)
@@ -28,7 +29,7 @@ func build() -> void:
 	# --- Graphiques ---
 	var charts := K.hbox(10)
 	content.add_child(charts)
-	var cash_chart = _chart(charts, "Trésorerie et résultat journalier", false)
+	var cash_chart = _chart(charts, "Trésorerie et résultat d'exploitation", false)
 	var share_chart = _chart(charts, "Part de marché à %s" % D.CITIES[D.HOME_CITY].name, true)
 	share_chart.line_color = K.GOOD
 	bind(func():
@@ -56,11 +57,19 @@ func build() -> void:
 	var p := K.panel("Vos points de vente")
 	content.add_child(p)
 	var box := K.body(p)
-	var widths := [190, 120, 70, 90, 90, 90, 70]
+	var widths := [180, 110, 64, 86, 86, 86, 60, 56]
 	var head := K.hbox(0)
-	for i in range(7):
-		head.add_child(K.cell(["Boutique", "Positionnement", "Équipe", "CA hier", "Résultat", "Moy. 28 j", "Fidélité"][i],
+	for i in range(8):
+		head.add_child(K.cell(["Boutique", "Positionnement", "Équipe", "CA hier", "Résultat", "Moy. 28 j", "Fidélité", "État"][i],
 			widths[i], K.MUTED, 12))
+	var by_shop := {}
+	bind(func():
+		by_shop.clear()
+		for a in Alerts.collect(s):
+			if a.shop >= 0:
+				if not by_shop.has(a.shop):
+					by_shop[a.shop] = []
+				by_shop[a.shop].append(a))
 	box.add_child(head)
 	box.add_child(HSeparator.new())
 	var mine: Array = s.player_shops()
@@ -84,6 +93,9 @@ func build() -> void:
 		row.add_child(avg)
 		var loy := K.cell("", widths[6], K.ACCENT)
 		row.add_child(loy)
+		var state := K.cell("", widths[7], K.GOOD, 14)
+		state.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.add_child(state)
 		row.add_child(K.button("Gérer ›", func(): main.select_shop(shop.id)))
 		box.add_child(row)
 		bind(func():
@@ -100,7 +112,17 @@ func build() -> void:
 				var a: float = Sim._avg(shop.profit_hist)
 				avg.text = money(a)
 				avg.add_theme_color_override("font_color", K.GOOD if a >= 0 else K.BAD)
-			loy.text = "%d %%" % int(shop.loyalty * 100))
+			loy.text = "%d %%" % int(shop.loyalty * 100)
+			var al: Array = by_shop.get(shop.id, [])
+			if al.is_empty():
+				state.text = "✔"
+				state.tooltip_text = "Rien à signaler"
+				state.add_theme_color_override("font_color", K.GOOD)
+			else:
+				var worst: int = al.map(func(a): return a.sev).min()
+				state.text = "⚠ %d" % al.size()
+				state.tooltip_text = "\n".join(al.map(func(a): return "• " + a.title))
+				state.add_theme_color_override("font_color", K.BAD if worst <= 1 else K.ACCENT))
 	box.add_child(K.label("Ouvrez de nouvelles boutiques depuis l'onglet « Marché ».", K.MUTED, 12))
 
 	# --- Campagne ---
@@ -126,7 +148,7 @@ func build() -> void:
 	var g := K.panel("Objectifs de victoire (un seul suffit)")
 	content.add_child(g)
 	var gb := K.body(g)
-	_goal(gb, "Empire", "Statut « Empire mondial » (4 pays, 50 points de vente)",
+	_goal(gb, "Empire", "Statut « Empire mondial » (4 pays, 45 points de vente)",
 		func(): return float(s.tier) / (D.TIERS.size() - 1),
 		func(): return s.tier_name(), func(): return s.victories.empire)
 	_goal(gb, "Fortune", "Valeur de l'entreprise ≥ %s" % money(D.GOAL_VALUE),

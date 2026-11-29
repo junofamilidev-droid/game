@@ -17,6 +17,7 @@ const AI := preload("res://scripts/ai.gd")
 const Contracts := preload("res://scripts/contracts.gd")
 const Decisions := preload("res://scripts/decisions.gd")
 const Progress := preload("res://scripts/progress.gd")
+const Autopilot := preload("res://scripts/autopilot.gd")
 
 const PLAYER := 0
 const FIRM_COLORS := ["e0a458", "7fb2e5", "c98bdb", "6cc08b", "e5d37f", "e58f7f", "8fd3d0", "b0a4e8",
@@ -76,6 +77,8 @@ var pending_purchases := 0.0
 var pending_fees := 0.0
 var mission_index := 0
 var stats := {}
+# Onglets de l'interface débloqués au fil de la partie (découverte progressive).
+var ui_unlocked := {"staff": false, "market": false, "rivals": false, "supply": false, "contracts": false, "expansion": false}
 # Contrats et décisions
 var contracts: Array = []
 var contract_offers: Array = []
@@ -730,14 +733,15 @@ func advance_day() -> Dictionary:
 	Decisions.maybe_trigger(self)
 	contract_offers = contract_offers.filter(func(o): return o.expires >= day)
 
-	# Pilotage automatique : gérants et franchisés calent la production sur la demande.
+	# Pilotage automatique des boutiques en propre ; les franchisés gèrent les leurs.
 	for s in player_shops():
-		if s.franchise or Staff.has_role(s, "gerant"):
+		if s.franchise:
 			var fc: Dictionary = Market.forecast_shop(self, s, true).demand
 			for pid in D.PRODUCT_ORDER:
-				s.plan[pid] = int(round(fc.get(pid, 0.0) * (1.05 if s.franchise else 1.08))) if Market.carries(self, s, pid) else 0
-			if s.franchise:
-				AI.staff(self, s)
+				s.plan[pid] = int(round(fc.get(pid, 0.0) * 1.05)) if Market.carries(self, s, pid) else 0
+			AI.staff(self, s)
+		else:
+			Autopilot.run(self, s)
 
 	# 1. Production.
 	var produced := {}
@@ -882,7 +886,13 @@ func advance_day() -> Dictionary:
 	var hq := _hq_cost(PLAYER)
 	var lab_cost := labs.size() * D.LAB_DAILY
 	firms[PLAYER].cash += p_revenue + royalties - p_salaries - p_rent - marketing - interest - hq - lab_cost
-	var p_profit := p_revenue + royalties - p_salaries - p_rent - marketing - interest - hq - lab_cost \
+	# Résultat d'exploitation : marge des boutiques (ingrédients consommés, pas achetés) et redevances,
+	# moins les frais de structure. Les achats de stock et les investissements n'en font pas partie.
+	var shop_result := 0.0
+	for s in own_shops():
+		shop_result += s.last.get("profit", 0.0)
+	var p_profit := shop_result + royalties - marketing - interest - hq - lab_cost
+	var cashflow := p_revenue + royalties - p_salaries - p_rent - marketing - interest - hq - lab_cost \
 		- pending_purchases - pending_fees
 	if not royalty.is_empty() and day <= royalty.until and p_profit > 0.0:
 		var share_paid: float = p_profit * royalty.rate
@@ -951,7 +961,7 @@ func advance_day() -> Dictionary:
 
 	last_report = {"day": day, "revenue": p_revenue + royalties, "royalties": royalties, "salaries": p_salaries,
 		"rent": p_rent, "marketing": marketing, "interest": interest, "hq": hq + lab_cost,
-		"ingredients": pending_purchases, "fees": pending_fees, "profit": p_profit, "rep_delta": p_rep_delta,
+		"ingredients": pending_purchases, "fees": pending_fees, "profit": p_profit, "cashflow": cashflow, "rep_delta": p_rep_delta,
 		"share": city_share}
 	pending_purchases = 0.0
 	pending_fees = 0.0
@@ -975,6 +985,7 @@ func advance_day() -> Dictionary:
 	stats.max_value = maxf(stats.get("max_value", 0.0), company_value())
 	stats.max_shops = maxi(stats.get("max_shops", 0), player_shops().size())
 	Progress.update_missions(self)
+	Progress.update_ui(self)
 	day += 1
 	return last_report
 
@@ -995,12 +1006,15 @@ func _update_loyalty(s: Dictionary, demand: Dictionary, sold: Dictionary, fairne
 
 func _bankrupt(f: Dictionary) -> void:
 	f.alive = false
-	_stat("rivals_bankrupt")
-	notify("Faillite d'un concurrent", f.name, "event")
+	var relevant: bool = shops_of(f.id).any(func(x): return city_of(x) in player_cities())
+	if relevant:
+		_stat("rivals_bankrupt")
+		notify("Faillite d'un concurrent", f.name, "event")
 	var gone := shops_of(f.id)
 	for s in gone:
 		shops.erase(s)
-	_say("Faillite de %s : %d boutique(s) ferment." % [f.name, gone.size()], "event")
+	if relevant:
+		_say("Faillite de %s : %d boutique(s) ferment." % [f.name, gone.size()], "event")
 
 
 func _regulator_check() -> void:
@@ -1276,6 +1290,13 @@ func notify(title: String, text: String, kind: String) -> void:
 	notified.emit(title, text, kind)
 
 
+func say_about(dist_or_city: String, text: String, kind: String) -> void:
+	## Journalise un fait concernant un concurrent seulement s'il touche une ville où vous êtes.
+	var city: String = districts[dist_or_city].city if districts.has(dist_or_city) else dist_or_city
+	if city in player_cities():
+		_say(text, kind)
+
+
 func _stat(key: String, amount: int = 1) -> void:
 	stats[key] = stats.get(key, 0) + amount
 
@@ -1349,7 +1370,7 @@ const SAVE_FIELDS := ["day", "firms", "shops", "next_shop_id", "next_employee_id
 	"study_until", "share_days", "victories", "negative_days", "game_over", "history_cash", "history_profit",
 	"history_share", "last_report", "mission_index", "stats", "contracts", "contract_offers", "next_contract_id",
 	"pending_decision", "decision_queue", "next_decision_day", "last_decision", "salary_mult", "flour_fixed",
-	"strike_until", "apprentices_until", "boost", "royalty", "cartel"]
+	"strike_until", "apprentices_until", "boost", "royalty", "cartel", "ui_unlocked"]
 
 
 func to_dict() -> Dictionary:
@@ -1368,6 +1389,9 @@ func to_dict() -> Dictionary:
 func from_dict(d: Dictionary) -> bool:
 	if d.get("version", 0) != 4:
 		return false
+	if not d.has("ui_unlocked"):
+		for k in ui_unlocked:
+			ui_unlocked[k] = true
 	for f in SAVE_FIELDS:
 		if d.has(f):
 			set(f, d[f])

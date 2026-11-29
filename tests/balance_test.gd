@@ -15,7 +15,7 @@ func _init() -> void:
 	var ok := true
 	var days := 500 if quick else 800
 	var seeds: Array = [1] if quick else [1, 2, 3]
-	for strategy in ["naive", "expert"]:
+	for strategy in ["auto", "naive", "expert"]:
 		var wins := 0
 		var empires := 0
 		for seed_value in seeds:
@@ -23,9 +23,9 @@ func _init() -> void:
 			print("  %-6s graine %d : %s" % [strategy, seed_value, r.text])
 			wins += 1 if r.won else 0
 			empires += 1 if r.empire else 0
-		if strategy == "naive" and wins > 0:
+		if strategy != "expert" and wins > 0:
 			ok = false
-			print("ÉCHEC : la stratégie naïve ne devrait pas gagner")
+			print("ÉCHEC : la stratégie %s ne devrait pas gagner" % strategy)
 		if strategy == "expert" and not quick and empires < seeds.size() - 1:
 			ok = false
 			print("ÉCHEC : la stratégie experte devrait atteindre l'Empire")
@@ -38,7 +38,12 @@ func _play(strategy: String, seed_value: int, max_days: int, difficulty: String)
 	var sim := Sim.new(seed_value, difficulty)
 	var empire_day := 0
 	for i in range(max_days):
-		Bot.turn(sim, strategy)
+		if strategy == "auto":
+			# Joueur passif : seul le pilotage automatique travaille.
+			if not sim.pending_decision.is_empty():
+				sim.resolve_decision(0)
+		else:
+			Bot.turn(sim, strategy)
 		sim.advance_day()
 		if sim.game_over:
 			return {"won": false, "empire": false, "text": "faillite au jour %d" % sim.day}

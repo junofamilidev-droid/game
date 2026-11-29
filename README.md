@@ -13,6 +13,25 @@ enseigne régionale, nationale, puis multinationale.
 **Exécutable** : préréglages Windows, Linux et macOS fournis. *Éditeur → Gérer les modèles
 d'export* (une fois), puis *Projet → Exporter…*.
 
+## Prise en main
+
+L'écran principal est un **plateau** : la ville, ses quartiers et leurs emplacements sous forme
+de pastilles — vos boutiques (anneau vert, orange ou rouge selon leur santé), celles des rivaux
+(leur initiale) et les places libres (+). Un clic ouvre la fiche correspondante :
+
+- **Fiche boutique** : clientèle attirée, positionnement (3 boutons), un seul curseur de prix,
+  vitrine en étiquettes à cocher (les étoiles indiquent l'attrait pour le quartier), équipe,
+  agrandissements.
+- **Emplacement libre** : chiffre d'affaires estimé, coût, ouverture ou franchise.
+- **Boutique rivale** : rivalité, rachat.
+
+Le **pilote automatique** de chaque boutique gère le quotidien (production calée sur la
+demande, recrutements, prix, entretien de la vitrine) : vos décisions portent sur la stratégie.
+La colonne **À faire** liste ce qui mérite votre attention, avec un bouton pour y aller ; le
+**bandeau d'objectif** propose « Y aller ». Les **leviers** du bas (Bilan, Recettes & marque,
+Équipes, Marché, Rivaux, Contrats, Achats, Expansion) ouvrent des fenêtres dédiées et
+apparaissent au fil de la partie, quand ils deviennent utiles.
+
 ## Cœur de jeu
 
 **Les clients.** Chaque quartier mélange quatre types de clients — *pressés*, *familles*,
@@ -52,7 +71,7 @@ ripostez par une trêve, une campagne comparative ou une plainte. Elles se rach�
 | Enseigne régionale | 2 villes, 5 points de vente | Franchise |
 | Enseigne nationale | 4 villes, 12 points de vente | Centrale d'achat, international |
 | Multinationale | 2 pays, 28 points de vente | Notoriété internationale |
-| Empire mondial | 4 pays, 50 points de vente | Victoire |
+| Empire mondial | 4 pays, 45 points de vente | Victoire |
 
 Les emplacements libres se raréfient : il faut racheter des boutiques ou des enseignes — sauf
 là où vous détenez déjà 40 % du marché, l'Autorité de la concurrence s'y oppose. Les frais de

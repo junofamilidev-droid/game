@@ -22,7 +22,7 @@ const ROLES := {
 	"boulanger": {"name": "Boulanger·ère", "base_salary": 70.0, "output": 200.0},
 	"vendeur": {"name": "Vendeur·euse", "base_salary": 50.0, "output": 450.0},
 	"chef": {"name": "Chef boulanger", "base_salary": 150.0, "output": 160.0},
-	"gerant": {"name": "Gérant·e", "base_salary": 110.0, "output": 0.0},
+	"gerant": {"name": "Gérant·e", "base_salary": 110.0, "output": 0.0},  # +5 moral, production plus juste
 }
 const ROLE_ORDER := ["chef", "boulanger", "vendeur", "gerant"]
 const HIRE_FEE := 250.0
@@ -288,7 +288,7 @@ const TIERS := [
 		"unlocks": ["purchasing", "international"]},
 	{"id": "multinationale", "name": "Multinationale", "req": {"countries": 2, "outlets": 28},
 		"perks": "Notoriété internationale : +5 % d'attractivité partout.", "unlocks": ["halo"]},
-	{"id": "empire", "name": "Empire mondial", "req": {"countries": 4, "outlets": 50},
+	{"id": "empire", "name": "Empire mondial", "req": {"countries": 4, "outlets": 45},
 		"perks": "Victoire « Empire » : vous êtes la référence mondiale de la boulangerie.", "unlocks": []},
 ]
 const LAB_COST := 45000.0

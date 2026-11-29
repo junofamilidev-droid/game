@@ -129,7 +129,7 @@ func build() -> void:
 			"chef": hint = "Qualité +%d %% · %d pts" % [int((0.12 + 0.2 * (c.skill - 1.0)) * 100), int(D.ROLES.chef.output * c.skill)]
 			"boulanger": hint = "%d pts de production/j" % int(D.ROLES.boulanger.output * c.skill)
 			"vendeur": hint = "%d articles vendus/j" % int(D.ROLES.vendeur.output * c.skill)
-			"gerant": hint = "Pilote la production, +5 moral"
+			"gerant": hint = "+5 moral, production plus juste"
 		row.add_child(K.cell(hint, 140, K.MUTED, 12))
 		row.add_child(K.button("Embaucher · %s" % money(D.HIRE_FEE), act(func(): Staff.hire(s, c.id, sh)), "Embaucher dans la boutique sélectionnée"))
 
