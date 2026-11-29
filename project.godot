@@ -7,6 +7,11 @@ config/name="Fournil"
 config/description="Tycoon de boulangerie : prix, production, équipe et concurrence."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
+config/icon="res://icon.svg"
+
+[autoload]
+
+Sfx="*res://scripts/audio.gd"
 
 [display]
 

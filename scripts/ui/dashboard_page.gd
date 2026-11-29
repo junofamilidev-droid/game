@@ -2,6 +2,7 @@ extends "res://scripts/ui/page.gd"
 ## Tableau de bord : indicateurs clés, graphiques, liste des boutiques et objectifs.
 
 const Chart := preload("res://scripts/ui/charts.gd")
+const C := preload("res://scripts/content.gd")
 
 
 func structure_key() -> String:
@@ -75,6 +76,25 @@ func build() -> void:
 			var v: float = st.get("value", 0.0)
 			share.text = "%d %%" % int(round(st.get("by_firm", {}).get(0, 0.0) / v * 100)) if v > 0 else "—")
 	box.add_child(K.label("Ouvrez de nouvelles boutiques depuis l'onglet « Marché ».", K.MUTED, 12))
+
+	# --- Campagne ---
+	var cp := K.panel("Campagne")
+	content.add_child(cp)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 24)
+	K.body(cp).add_child(grid)
+	for i in range(C.MISSIONS.size()):
+		var m: Dictionary = C.MISSIONS[i]
+		var l := K.label("", K.MUTED, 13)
+		l.tooltip_text = "%s\nConseil : %s\nRécompense : %s" % [m.desc, m.hint, money(m.reward)]
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		grid.add_child(l)
+		bind(func():
+			var done: bool = s.mission_index > i
+			var current: bool = s.mission_index == i
+			l.text = ("✔ " if done else ("➜ " if current else "· ")) + m.title
+			l.add_theme_color_override("font_color", K.GOOD if done else (K.ACCENT if current else K.MUTED)))
 
 	# --- Objectifs ---
 	var g := K.panel("Objectifs de victoire (un seul suffit)")

@@ -12,21 +12,25 @@ var verbose := OS.get_cmdline_user_args().has("--verbose")
 
 func _init() -> void:
 	var ok := true
-	for strategy in ["passive", "active"]:
-		var lines: Array = []
-		for seed_value in range(6):
-			var r := _play(strategy, seed_value, 700)
-			lines.append(r.text)
-			if strategy == "active" and not r.won:
+	for difficulty in ["facile", "normal", "difficile"]:
+		for strategy in ["passive", "active"]:
+			var lines: Array = []
+			var wins := 0
+			for seed_value in range(5):
+				var r := _play(strategy, seed_value, 700, difficulty)
+				lines.append(r.text)
+				wins += 1 if r.won else 0
+			# La stratégie active doit gagner (presque) toujours en facile/normal, souvent en difficile.
+			if strategy == "active" and wins < (3 if difficulty == "difficile" else 5):
 				ok = false
-		print("%-8s\n  %s" % [strategy, "\n  ".join(lines)])
+			print("%s / %s : %d/5 victoires\n  %s" % [difficulty, strategy, wins, "\n  ".join(lines)])
 	ok = _test_save_roundtrip() and ok
 	print("OK" if ok else "ÉCHEC")
 	quit(0 if ok else 1)
 
 
-func _play(strategy: String, seed_value: int, max_days: int) -> Dictionary:
-	var sim := Sim.new(seed_value)
+func _play(strategy: String, seed_value: int, max_days: int, difficulty: String = "normal") -> Dictionary:
+	var sim := Sim.new(seed_value, difficulty)
 	var first_win := 0
 	for i in range(max_days):
 		if strategy == "active":
@@ -40,9 +44,9 @@ func _play(strategy: String, seed_value: int, max_days: int) -> Dictionary:
 			first_win = sim.day
 	var wins: Array = sim.victories.keys().filter(func(k): return sim.victories[k])
 	var alive: Array = sim.rivals().map(func(f): return "%s:%d" % [f.name.left(6), sim.shops_of(f.id).size()])
-	return {"won": first_win > 0, "text": "1re victoire j%d %s | valeur %s | part %d%% | %d boutiques | rivaux %s" % [
+	return {"won": first_win > 0, "text": "1re victoire j%d %s | valeur %s | part %d%% | %d boutiques | mission %d | score %d | rivaux %s" % [
 		first_win, wins, Sim.format_money(sim.company_value()), sim.city_share * 100,
-		sim.player_shops().size(), alive]}
+		sim.player_shops().size(), sim.mission_index, sim.score(), alive]}
 
 
 func _dump(sim) -> void:
@@ -60,10 +64,10 @@ func _test_save_roundtrip() -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_var(a.to_dict())
 	f.close()
-	var b := Sim.new(1)
+	var b := Sim.new(1, "facile")
 	var ok: bool = b.from_dict(FileAccess.open(path, FileAccess.READ).get_var())
 	ok = ok and b.day == a.day and is_equal_approx(b.cash(), a.cash()) and b.shops.size() == a.shops.size()
-	ok = ok and typeof(b.shops[0].bakers) == TYPE_INT
+	ok = ok and typeof(b.shops[0].bakers) == TYPE_INT and b.difficulty == a.difficulty and b.diff.score == a.diff.score
 	b.advance_day()
 	print("sauvegarde : %s (jour %d, %d boutiques)" % ["OK" if ok else "ÉCHEC", b.day, b.shops.size()])
 	return ok

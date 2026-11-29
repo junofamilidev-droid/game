@@ -17,7 +17,7 @@ static func weekly(sim, f: Dictionary) -> void:
 		set_prices(sim, s, false)
 	_invest(sim, f)
 	_prune(sim, f)
-	if f.alive and sim.rng.randf() < pers.expand * 0.2:
+	if f.alive and sim.rng.randf() < pers.expand * 0.2 * sim.diff.ai_expand:
 		_expand(sim, f, pers)
 
 
@@ -40,15 +40,16 @@ static func set_prices(sim, s: Dictionary, initial: bool) -> void:
 	var pers: Dictionary = D.PERSONALITIES[f.personality]
 	var rival: Dictionary = sim.player_shop_in(s.district)
 	var alone: bool = sim.shops_in(s.district).size() == 1
+	var in_cartel: bool = not sim.cartel.is_empty() and sim.cartel.firm == s.firm and sim.day <= sim.cartel.until
 	for pid in D.PRODUCT_ORDER:
-		var target: float = sim.ref_price(pid, s.district) * pers.price
+		var target: float = sim.ref_price(pid, s.district) * pers.price * (1.15 if in_cartel else 1.0)
 		var labor: float = D.PRODUCTS[pid].labor * D.BAKER_SALARY / D.BAKER_POINTS
 		var floor_price: float = maxf((sim.ingredient_cost(pid, s.firm) + labor) * 1.15, target * D.AI_PRICE_FLOOR)
 		var p: float = s.prices[pid]
-		if initial:
+		if initial or in_cartel:
 			p = target
 		elif not rival.is_empty() and sim.sells(rival, pid) and rival.prices[pid] < p * 0.95 \
-				and sim.rng.randf() < pers.react:
+				and sim.rng.randf() < pers.react * sim.diff.ai_react:
 			p = lerpf(p, rival.prices[pid] * 0.98, 0.6)
 		elif alone:
 			p = lerpf(p, target * 1.12, 0.3)
@@ -109,3 +110,31 @@ static func _expand(sim, f: Dictionary, pers: Dictionary) -> void:
 	plan_production(sim, s)
 	staff(sim, s)
 	sim._say("%s ouvre une boutique au %s." % [f.name, D.DISTRICTS[best].name], "event")
+
+
+static func mergers(sim) -> void:
+	## Une enseigne riche peut absorber une concurrente en difficulté.
+	var alive: Array = sim.rivals()
+	for buyer in alive:
+		if sim.rng.randf() > 0.15:
+			continue
+		for target in alive:
+			if target.id == buyer.id or not target.alive or not sim.distressed(target.id):
+				continue
+			var price: float = maxf(5000.0, sim.company_value(target.id)) * 0.8
+			if buyer.cash < price * 2.0:
+				continue
+			buyer.cash -= price
+			var kept := 0
+			for s in sim.shops_of(target.id):
+				if sim.shops_of(buyer.id).any(func(x): return x.district == s.district):
+					sim.shops.erase(s)
+				else:
+					s.firm = buyer.id
+					s.profit_hist = []
+					set_prices(sim, s, true)
+					kept += 1
+			target.alive = false
+			sim._say("%s absorbe %s (%d boutique(s) reprise(s))." % [buyer.name, target.name, kept], "event")
+			sim.notify("Fusion chez les concurrents", "%s rachète %s" % [buyer.name, target.name], "event")
+			return

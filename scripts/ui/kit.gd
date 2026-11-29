@@ -40,8 +40,36 @@ static func button(text: String, action: Callable, tooltip: String = "") -> Butt
 	var b := Button.new()
 	b.text = text
 	b.tooltip_text = tooltip
+	b.pressed.connect(func(): sfx("click"))
 	b.pressed.connect(action)
 	return b
+
+
+static func sfx(name: String) -> void:
+	## Joue un effet sonore via l'autoload « Sfx » s'il est présent.
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree and tree.root.has_node("Sfx"):
+		tree.root.get_node("Sfx").play(name)
+
+
+static func overlay() -> Control:
+	## Calque modal plein écran (fond assombri) avec un conteneur centré.
+	var o := Control.new()
+	o.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	o.mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	o.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	o.add_child(center)
+	o.set_meta("center", center)
+	return o
+
+
+static func title(text: String, font_size: int = 20) -> Label:
+	return label(text, ACCENT, font_size)
 
 
 static func panel(title: String = "", stretch: bool = false) -> PanelContainer:
@@ -159,6 +187,17 @@ static func make_theme() -> Theme:
 	t.set_stylebox("tab_hovered", "TabContainer", tab_un)
 	t.set_color("font_selected_color", "TabContainer", ACCENT)
 	t.set_color("font_unselected_color", "TabContainer", MUTED)
+
+	var edit := StyleBoxFlat.new()
+	edit.bg_color = Color("26272e")
+	edit.border_color = BORDER
+	edit.set_border_width_all(1)
+	edit.set_corner_radius_all(6)
+	edit.set_content_margin_all(6)
+	t.set_stylebox("normal", "LineEdit", edit)
+	var focus := edit.duplicate()
+	focus.border_color = ACCENT
+	t.set_stylebox("focus", "LineEdit", focus)
 
 	var sep := StyleBoxLine.new()
 	sep.color = BORDER

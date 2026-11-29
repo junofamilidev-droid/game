@@ -3,9 +3,14 @@ extends RefCounted
 ## Ne dépend d'aucun nœud d'interface : il tourne aussi en headless (voir tests/).
 
 signal message(text: String, kind: String)  # kind : "info", "good", "bad", "event"
+signal notified(title: String, text: String, kind: String)  # notifications importantes (toasts)
 
 const D := preload("res://scripts/data.gd")
+const C := preload("res://scripts/content.gd")
 const AI := preload("res://scripts/ai.gd")
+const Contracts := preload("res://scripts/contracts.gd")
+const Decisions := preload("res://scripts/decisions.gd")
+const Progress := preload("res://scripts/progress.gd")
 
 const PLAYER := 0
 const FIRM_COLORS := ["e0a458", "7fb2e5", "c98bdb", "6cc08b", "e5d37f", "e58f7f", "8fd3d0", "b0a4e8"]
@@ -40,18 +45,43 @@ var entrant_watch := {}
 var used_entrant_names: Array = []
 var pending_purchases := 0.0
 var pending_fees := 0.0
+# Partie
+var company_name := "Votre fournil"
+var difficulty := "normal"
+var diff: Dictionary = {}
+var mission_index := 0
+var stats := {}
+# Contrats
+var contracts: Array = []
+var contract_offers: Array = []
+var next_contract_id := 1
+# Décisions et leurs effets durables
+var pending_decision := {}
+var next_decision_day := 12
+var last_decision := ""
+var salary_mult := 1.0
+var flour_fixed := {}
+var strike_until := 0
+var apprentices_until := 0
+var boost := {}
+var royalty := {}
+var cartel := {}
 
 
-func _init(seed_value: int = -1) -> void:
+func _init(seed_value: int = -1, difficulty_id: String = "normal", name: String = "") -> void:
 	if seed_value >= 0:
 		rng.seed = seed_value
 	else:
 		rng.randomize()
+	difficulty = difficulty_id if C.DIFFICULTIES.has(difficulty_id) else "normal"
+	diff = C.DIFFICULTIES[difficulty]
+	if name.strip_edges() != "":
+		company_name = name.strip_edges()
 	for ing in D.INGREDIENT_ORDER:
 		market[ing] = D.INGREDIENTS[ing].base
 		stock[ing] = 0.0
-	firms.append({"id": PLAYER, "name": "Votre fournil", "personality": "", "cash": D.START_CASH,
-		"reputation": 45.0, "alive": true, "color": FIRM_COLORS[0], "profit_hist": []})
+	firms.append({"id": PLAYER, "name": company_name, "personality": "", "cash": diff.start_cash,
+		"reputation": diff.start_rep, "alive": true, "color": FIRM_COLORS[0], "profit_hist": []})
 	for c in D.START_COMPETITORS:
 		var f := _add_firm(c.name, c.personality, c.cash, c.reputation)
 		for dist in c.shops:
@@ -72,6 +102,7 @@ func _init(seed_value: int = -1) -> void:
 	_compute_shares_estimate()
 	history_cash.append(cash())
 	history_share.append(city_share)
+	Contracts.refresh_offers(self)
 
 
 # ============================================================================
@@ -142,7 +173,10 @@ func marketing_mult(firm_id: int) -> float:
 	if firm_id != PLAYER:
 		return 1.0
 	var n := maxi(1, player_shops().size())
-	return 1.0 + 0.5 * (1.0 - exp(-marketing / (200.0 * sqrt(n))))
+	var m := 1.0 + 0.5 * (1.0 - exp(-marketing / (200.0 * sqrt(n))))
+	if not boost.is_empty() and day <= boost.until:
+		m *= boost.mult
+	return m
 
 
 func ref_price(pid: String, district: String) -> float:
@@ -160,6 +194,10 @@ func capacity(shop: Dictionary) -> float:
 	var cap: float = shop.bakers * D.BAKER_POINTS * D.OVEN_LEVELS[shop.oven].mult
 	if shop.firm == PLAYER:
 		cap *= m.capacity.get(shop.id, 1.0)
+		if day <= strike_until:
+			cap *= 0.5
+		if day <= apprentices_until:
+			cap *= 1.15
 	return cap
 
 
@@ -180,19 +218,31 @@ func shop_rent(shop: Dictionary) -> float:
 
 
 func shop_fixed_costs(shop: Dictionary) -> float:
-	return shop.bakers * D.BAKER_SALARY + shop.sellers * D.SELLER_SALARY + shop_rent(shop) \
+	var staff: float = shop.bakers * D.BAKER_SALARY + shop.sellers * D.SELLER_SALARY \
 		+ (D.MANAGER_SALARY if shop.manager else 0.0)
+	if shop.firm == PLAYER:
+		staff *= salary_mult
+		if day <= apprentices_until:
+			staff += 40.0
+	return staff + shop_rent(shop)
 
 
 func open_cost(district: String) -> float:
 	return D.OPEN_COST * D.DISTRICTS[district].rent
 
 
+func player_price(ing: String) -> float:
+	## Prix d'achat du joueur (tient compte d'un contrat fournisseur).
+	if ing == "farine" and not flour_fixed.is_empty() and day <= flour_fixed.until:
+		return flour_fixed.price
+	return market[ing]
+
+
 func ingredient_cost(pid: String, firm_id: int) -> float:
 	var total := 0.0
 	var recipe: Dictionary = D.PRODUCTS[pid].recipe
 	for ing in recipe:
-		total += recipe[ing] * market[ing]
+		total += recipe[ing] * (player_price(ing) if firm_id == PLAYER else market[ing])
 	if firm_id == PLAYER and premium:
 		total *= D.PREMIUM_COST
 	return total
@@ -390,6 +440,7 @@ func open_shop(district: String) -> Dictionary:
 		s.prices[pid] = ref.prices[pid] if ref.id != s.id else s.prices[pid]
 		s.plan[pid] = int(round(forecast(s, pid)))
 	_say("Nouvelle boutique ouverte au %s !" % D.DISTRICTS[district].name, "good")
+	_stat("shops_opened")
 	return s
 
 
@@ -430,7 +481,7 @@ func set_marketing(value: float) -> void:
 
 
 func buy_ingredient(ing: String, kg: float) -> bool:
-	var cost: float = kg * market[ing] * (D.PREMIUM_COST if premium else 1.0)
+	var cost: float = kg * player_price(ing) * (D.PREMIUM_COST if premium else 1.0)
 	if cost > cash():
 		_say("Trésorerie insuffisante pour cet achat.", "bad")
 		return false
@@ -447,6 +498,7 @@ func borrow() -> bool:
 		return false
 	loan += D.LOAN_CHUNK
 	firms[PLAYER].cash += D.LOAN_CHUNK
+	_stat("loans_taken")
 	_say("Emprunt de %s accordé." % format_money(D.LOAN_CHUNK), "info")
 	return true
 
@@ -469,16 +521,18 @@ func commission_study() -> bool:
 	return true
 
 
-func buy_shop(shop: Dictionary) -> bool:
+func buy_shop(shop: Dictionary, price_factor: float = 1.0) -> bool:
 	if shop.firm == PLAYER:
 		return false
 	if not player_shop_in(shop.district).is_empty():
 		_say("Vous avez déjà une boutique au %s." % D.DISTRICTS[shop.district].name, "bad")
 		return false
-	var price := shop_price(shop)
+	var price := shop_price(shop) * price_factor
 	if not _spend(price):
 		return false
 	var seller: Dictionary = firms[shop.firm]
+	_stat("shops_bought")
+	_stat("acquisitions")
 	seller.cash += price
 	_take_over(shop)
 	_say("Rachat de la boutique %s du %s pour %s." % [seller.name, D.DISTRICTS[shop.district].name,
@@ -506,6 +560,8 @@ func buy_firm(firm_id: int) -> bool:
 			shops.erase(s)
 	firms[PLAYER].cash += refund
 	target.alive = false
+	_stat("firms_bought")
+	_stat("acquisitions")
 	_say("Vous rachetez %s pour %s%s." % [target.name, format_money(price),
 		" (doublons revendus : %s)" % format_money(refund) if refund > 0.0 else ""], "good")
 	_after_acquisition()
@@ -553,7 +609,12 @@ func advance_day() -> Dictionary:
 	if (day - 1) % 7 == 0:
 		for f in rivals():
 			AI.weekly(self, f)
+		AI.mergers(self)
 		_maybe_spawn_entrant()
+		Contracts.refresh_offers(self)
+		Decisions.weekly(self)
+	Decisions.maybe_trigger(self)
+	contract_offers = contract_offers.filter(func(o): return o.expires >= day)
 
 	for s in player_shops():
 		if s.manager:
@@ -567,13 +628,18 @@ func advance_day() -> Dictionary:
 	var player_needs := {}
 	for ing in D.INGREDIENT_ORDER:
 		player_needs[ing] = 0.0
+	var contract_q := {}        # shop_id -> {pid: unités dues aux clients pros}
 	for s in shops:
+		var cq: Dictionary = Contracts.qty_for(self, s.id) if s.firm == PLAYER else {}
+		contract_q[s.id] = cq
 		var cap := capacity(s)
 		var labor := planned_labor(s)
+		for pid in cq:
+			labor += cq[pid] * D.PRODUCTS[pid].labor
 		var scale := 1.0 if labor <= cap or labor == 0.0 else cap / labor
 		var q := {}
 		for pid in D.PRODUCT_ORDER:
-			q[pid] = int(floor(s.plan[pid] * scale)) if sells(s, pid) else 0
+			q[pid] = int(floor((s.plan[pid] + cq.get(pid, 0)) * scale)) if sells(s, pid) else 0
 			if s.firm == PLAYER:
 				for ing in D.PRODUCTS[pid].recipe:
 					player_needs[ing] += q[pid] * D.PRODUCTS[pid].recipe[ing]
@@ -585,7 +651,7 @@ func advance_day() -> Dictionary:
 			var missing: float = player_needs[ing] - stock[ing]
 			if missing > 0.0:
 				var kg := ceilf(missing)
-				auto_cost += kg * market[ing] * price_mult * D.AUTO_BUY_PREMIUM
+				auto_cost += kg * player_price(ing) * price_mult * D.AUTO_BUY_PREMIUM
 				stock[ing] += kg
 	firms[PLAYER].cash -= auto_cost
 	var ing_scale := 1.0
@@ -603,6 +669,17 @@ func advance_day() -> Dictionary:
 					stock[ing] = maxf(0.0, stock[ing] - produced[s.id][pid] * D.PRODUCTS[pid].recipe[ing])
 			cost += produced[s.id][pid] * ingredient_cost(pid, s.firm)
 		ing_cost[s.id] = cost
+
+	# Les clients pros sont servis en priorité ; le reste part en boutique.
+	var b2b := {}               # shop_id -> {revenue, penalty, delivered}
+	for s in player_shops():
+		var delivered := {}
+		for pid in contract_q[s.id]:
+			delivered[pid] = mini(contract_q[s.id][pid], produced[s.id][pid])
+			produced[s.id][pid] -= delivered[pid]
+		var res: Dictionary = Contracts.settle(self, s, delivered)
+		res.delivered = delivered
+		b2b[s.id] = res
 
 	# 2. Demande, partage entre boutiques et ventes.
 	for dist in D.DISTRICT_ORDER:
@@ -639,20 +716,25 @@ func advance_day() -> Dictionary:
 			rep_acc[s.firm][0] += demand[pid] * base
 			rep_acc[s.firm][1] += sold[pid] * base
 			rep_acc[s.firm][2] += s.prices[pid] / ref_price(pid, s.district) * demand[pid] * base
-		var fixed: float = shop_fixed_costs(s) * (1.0 if s.firm == PLAYER else D.AI_OVERHEAD)
+		var fixed: float = shop_fixed_costs(s) * (1.0 if s.firm == PLAYER else diff.ai_overhead)
 		var costs: float = fixed + ing_cost[s.id]
+		var retail := revenue
+		var pro: Dictionary = b2b.get(s.id, {"revenue": 0.0, "penalty": 0.0, "delivered": {}})
+		revenue += pro.revenue - pro.penalty
 		var profit: float = revenue - costs
 		s.last = {"demand": demand, "produced": produced[s.id], "sold": sold, "revenue": revenue,
+			"retail": retail, "b2b": pro.revenue, "penalty": pro.penalty, "delivered": pro.delivered,
 			"costs": costs, "profit": profit, "service_lost": int(maxf(0.0, units - service_capacity(s)))}
+		revenue = retail
 		s.profit_hist.append(profit)
 		if s.profit_hist.size() > 28:
 			s.profit_hist.pop_front()
 		var st: Dictionary = district_stats[s.district]
-		st.value += revenue
-		st.by_firm[s.firm] = st.by_firm.get(s.firm, 0.0) + revenue
-		city_value += revenue
+		st.value += retail
+		st.by_firm[s.firm] = st.by_firm.get(s.firm, 0.0) + retail
+		city_value += retail
 		if s.firm == PLAYER:
-			player_value += revenue
+			player_value += retail
 
 	# 3. Comptes des enseignes.
 	var p_revenue := 0.0
@@ -667,6 +749,11 @@ func advance_day() -> Dictionary:
 	firms[PLAYER].cash += p_revenue - p_salaries - p_rent - marketing - interest - hq
 	var p_profit := p_revenue - p_salaries - p_rent - marketing - interest - hq - auto_cost \
 		- pending_purchases - pending_fees
+	if not royalty.is_empty() and day <= royalty.until and p_profit > 0.0:
+		var share_paid: float = p_profit * royalty.rate
+		firms[PLAYER].cash -= share_paid
+		p_profit -= share_paid
+	stats.total_revenue = stats.get("total_revenue", 0.0) + p_revenue
 	for f in rivals():
 		var fp := -_hq_cost(f.id)
 		for s in shops_of(f.id):
@@ -723,12 +810,18 @@ func advance_day() -> Dictionary:
 		if h.size() > 365:
 			h.pop_front()
 	_check_end()
+	stats.max_share = maxf(stats.get("max_share", 0.0), city_share)
+	stats.max_value = maxf(stats.get("max_value", 0.0), company_value())
+	stats.max_shops = maxi(stats.get("max_shops", 0), player_shops().size())
+	Progress.update_missions(self)
 	day += 1
 	return last_report
 
 
 func _bankrupt(f: Dictionary) -> void:
 	f.alive = false
+	_stat("rivals_bankrupt")
+	notify("Faillite d'un concurrent", f.name, "event")
 	var gone := shops_of(f.id)
 	for s in gone:
 		shops.erase(s)
@@ -846,6 +939,8 @@ func start_event(def: Dictionary) -> void:
 			where = f.name
 	active_events.append(ev)
 	_say(def.text % where if "%s" in def.text else def.text, def.kind)
+	if def.id == "critique":
+		_stat("critiques")
 	if def.id == "inspection":
 		if rng.randf() < 0.5 + firms[PLAYER].reputation / 200.0:
 			firms[PLAYER].reputation = minf(100.0, firms[PLAYER].reputation + 3.0)
@@ -909,6 +1004,7 @@ func _check_end() -> void:
 	else:
 		negative_days = 0
 	share_days = share_days + 1 if city_share >= D.GOAL_SHARE else 0
+	var had_victory: bool = victories.values().has(true)
 	if not victories.fortune and company_value() >= D.GOAL_VALUE:
 		victories.fortune = true
 		_say("Victoire « Fortune » : votre entreprise vaut plus de %s !" % format_money(D.GOAL_VALUE), "good")
@@ -919,6 +1015,8 @@ func _check_end() -> void:
 	if not victories.monopole and rivals().is_empty():
 		victories.monopole = true
 		_say("Victoire « Monopole » : plus aucun concurrent en ville. Gare aux nouveaux entrants…", "good")
+	if not had_victory and victories.values().has(true):
+		stats.first_victory_day = day
 
 
 # ============================================================================
@@ -954,6 +1052,48 @@ func _say(text: String, kind: String) -> void:
 	message.emit(text, kind)
 
 
+func notify(title: String, text: String, kind: String) -> void:
+	notified.emit(title, text, kind)
+
+
+func _stat(key: String, amount: int = 1) -> void:
+	stats[key] = stats.get(key, 0) + amount
+
+
+func resolve_decision(index: int) -> void:
+	Decisions.resolve(self, index)
+
+
+func accept_contract(offer_id: int) -> bool:
+	return Contracts.accept(self, offer_id)
+
+
+func decline_contract(offer_id: int) -> void:
+	Contracts.decline(self, offer_id)
+
+
+func cancel_contract(contract_id: int) -> void:
+	Contracts.cancel(self, contract_id)
+
+
+func current_mission() -> Dictionary:
+	return Progress.current_mission(self)
+
+
+func check(cond: String) -> bool:
+	return Progress.check(self, cond)
+
+
+func score() -> int:
+	## Score final : valeur, part de marché, réputation et victoires, pondérés par la
+	## difficulté et la rapidité.
+	var wins: int = victories.values().filter(func(v): return v).size()
+	var base: float = maxf(0.0, company_value()) / 1000.0 + stats.get("max_share", city_share) * 1000.0 \
+		+ firms[PLAYER].reputation * 3.0 + wins * 500.0 + stats.get("contracts", 0) * 20.0
+	var speed := clampf(1.5 - day / 1000.0, 0.6, 1.5)
+	return int(round(base * diff.score * speed))
+
+
 static func _avg(a: Array) -> float:
 	if a.is_empty():
 		return 0.0
@@ -979,11 +1119,14 @@ static func format_money(v: float) -> String:
 const SAVE_FIELDS := ["day", "firms", "shops", "next_shop_id", "market", "stock", "auto_buy", "premium",
 	"training", "marketing", "loan", "unlocked", "study_until", "share_days", "victories",
 	"negative_days", "game_over", "history_cash", "history_profit", "history_share", "entrant_watch",
-	"used_entrant_names", "city_share", "district_stats"]
+	"used_entrant_names", "city_share", "district_stats", "company_name", "difficulty", "mission_index",
+	"stats", "contracts", "contract_offers", "next_contract_id", "pending_decision", "next_decision_day",
+	"last_decision", "salary_mult", "flour_fixed", "strike_until", "apprentices_until", "boost", "royalty",
+	"cartel", "last_report"]
 
 
 func to_dict() -> Dictionary:
-	var d := {"version": 2}
+	var d := {"version": 3}
 	for f in SAVE_FIELDS:
 		d[f] = get(f)
 	var evs: Array = []
@@ -996,11 +1139,12 @@ func to_dict() -> Dictionary:
 
 
 func from_dict(d: Dictionary) -> bool:
-	if d.get("version", 0) != 2:
+	if d.get("version", 0) != 3:
 		return false
 	for f in SAVE_FIELDS:
 		if d.has(f):
 			set(f, d[f])
+	diff = C.DIFFICULTIES.get(difficulty, C.DIFFICULTIES.normal)
 	active_events = []
 	for e in d.get("events", []):
 		var defs: Array = D.EVENTS.filter(func(x): return x.id == e.def)

@@ -1,4 +1,6 @@
 extends "res://scripts/ui/page.gd"
+
+const Contracts := preload("res://scripts/contracts.gd")
 ## Gestion détaillée d'une boutique : prix, production, équipe, agrandissements.
 
 var selected_id := -1
@@ -120,10 +122,13 @@ func build() -> void:
 	box.add_child(labor_bar)
 	bind(func():
 		var cap: float = s.capacity(sh)
-		var need: float = s.planned_labor(sh)
+		var pro: float = Contracts.contract_labor(s, sh.id)
+		var need: float = s.planned_labor(sh) + pro
 		labor_bar.max_value = maxf(cap, 1.0)
 		labor_bar.value = minf(need, cap)
-		labor_l.text = "Travail planifié : %d / %d pts%s" % [need, cap, "  — au-delà, la production est réduite" if need > cap else ""]
+		labor_l.text = "Travail planifié : %d / %d pts%s%s" % [need, cap,
+			" (dont %d pour les contrats)" % pro if pro > 0 else "",
+			"  — au-delà, la production est réduite" if need > cap else ""]
 		labor_l.add_theme_color_override("font_color", K.BAD if need > cap else K.MUTED))
 
 	# --- Équipe / agrandissement / rapport ---

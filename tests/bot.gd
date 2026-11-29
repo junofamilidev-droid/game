@@ -3,9 +3,18 @@ extends RefCounted
 ## production calée sur la demande, expansion et rachats opportunistes.
 
 const D := preload("res://scripts/data.gd")
+const Contracts := preload("res://scripts/contracts.gd")
 
 
 static func turn(sim) -> void:
+	if not sim.pending_decision.is_empty():
+		sim.resolve_decision(sim.rng.randi() % sim.pending_decision.options.size())
+	for o in sim.contract_offers.duplicate():
+		var shop: Dictionary = Contracts.best_shop(sim, o)
+		if sim.contracts.size() < 3 and Contracts.spare_capacity(sim, shop) > o.qty * D.PRODUCTS[o.pid].labor * 1.2:
+			sim.accept_contract(o.id)
+	if sim.study_until == 0 and sim.cash() > 4000.0:
+		sim.commission_study()
 	for pid in D.PRODUCT_ORDER:
 		if not sim.unlocked[pid] and sim.cash() > D.PRODUCTS[pid].unlock * 2.0:
 			sim.unlock_product(pid)

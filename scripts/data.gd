@@ -11,9 +11,9 @@ const SEASON_FACTOR := [1.0, 0.9, 1.05, 1.15]
 # --- Partie -----------------------------------------------------------------
 const START_CASH := 12000.0
 const BANKRUPTCY_DAYS := 5
-const GOAL_VALUE := 500000.0         # victoire « Fortune » : valeur de l'entreprise
+const GOAL_VALUE := 1000000.0        # victoire « Fortune » : valeur de l'entreprise
 const GOAL_SHARE := 0.6              # victoire « Domination » : part de marché de la ville…
-const GOAL_SHARE_DAYS := 28          # …tenue pendant ce nombre de jours
+const GOAL_SHARE_DAYS := 56          # …tenue pendant ce nombre de jours
 
 # --- Équipe -----------------------------------------------------------------
 const BAKER_SALARY := 70.0
