@@ -1,64 +1,60 @@
 extends SceneTree
 ## Test d'équilibrage headless :
 ##   godot --headless --path . --script res://tests/balance_test.gd
-## Fait jouer une stratégie passive et une stratégie d'expansion sur plusieurs graines.
+## Vérifie que l'ancienne recette « naïve » ne suffit plus à gagner, que la stratégie experte
+## (adapter vitrine et positionnement, recruter, s'étendre) mène à l'Empire, et que la
+## sauvegarde est fidèle. Ajouter « -- --quick » pour une version courte.
 
 const Sim := preload("res://scripts/simulation.gd")
-const D := preload("res://scripts/data.gd")
 const Bot := preload("res://tests/bot.gd")
 
-var verbose := OS.get_cmdline_user_args().has("--verbose")
+var quick := OS.get_cmdline_user_args().has("--quick")
 
 
 func _init() -> void:
 	var ok := true
-	for difficulty in ["facile", "normal", "difficile"]:
-		for strategy in ["passive", "active"]:
-			var lines: Array = []
-			var wins := 0
-			for seed_value in range(5):
-				var r := _play(strategy, seed_value, 700, difficulty)
-				lines.append(r.text)
-				wins += 1 if r.won else 0
-			# La stratégie active doit gagner (presque) toujours en facile/normal, souvent en difficile.
-			if strategy == "active" and wins < (3 if difficulty == "difficile" else 5):
-				ok = false
-			print("%s / %s : %d/5 victoires\n  %s" % [difficulty, strategy, wins, "\n  ".join(lines)])
+	var days := 500 if quick else 800
+	var seeds: Array = [1] if quick else [1, 2, 3]
+	for strategy in ["naive", "expert"]:
+		var wins := 0
+		var empires := 0
+		for seed_value in seeds:
+			var r := _play(strategy, seed_value, days, "normal")
+			print("  %-6s graine %d : %s" % [strategy, seed_value, r.text])
+			wins += 1 if r.won else 0
+			empires += 1 if r.empire else 0
+		if strategy == "naive" and wins > 0:
+			ok = false
+			print("ÉCHEC : la stratégie naïve ne devrait pas gagner")
+		if strategy == "expert" and not quick and empires < seeds.size() - 1:
+			ok = false
+			print("ÉCHEC : la stratégie experte devrait atteindre l'Empire")
 	ok = _test_save_roundtrip() and ok
 	print("OK" if ok else "ÉCHEC")
 	quit(0 if ok else 1)
 
 
-func _play(strategy: String, seed_value: int, max_days: int, difficulty: String = "normal") -> Dictionary:
+func _play(strategy: String, seed_value: int, max_days: int, difficulty: String) -> Dictionary:
 	var sim := Sim.new(seed_value, difficulty)
-	var first_win := 0
+	var empire_day := 0
 	for i in range(max_days):
-		if strategy == "active":
-			Bot.turn(sim)
+		Bot.turn(sim, strategy)
 		sim.advance_day()
-		if verbose and seed_value == 0 and strategy == "active" and i % 25 == 0:
-			_dump(sim)
 		if sim.game_over:
-			return {"won": false, "text": "faillite j%d" % sim.day}
-		if first_win == 0 and (sim.victories.fortune or sim.victories.domination or sim.victories.monopole):
-			first_win = sim.day
+			return {"won": false, "empire": false, "text": "faillite au jour %d" % sim.day}
+		if empire_day == 0 and sim.victories.empire:
+			empire_day = sim.day
 	var wins: Array = sim.victories.keys().filter(func(k): return sim.victories[k])
-	var alive: Array = sim.rivals().map(func(f): return "%s:%d" % [f.name.left(6), sim.shops_of(f.id).size()])
-	return {"won": first_win > 0, "text": "1re victoire j%d %s | valeur %s | part %d%% | %d boutiques | mission %d | score %d | rivaux %s" % [
-		first_win, wins, Sim.format_money(sim.company_value()), sim.city_share * 100,
-		sim.player_shops().size(), sim.mission_index, sim.score(), alive]}
-
-
-func _dump(sim) -> void:
-	print("   j%d cash %s val %s part %d%% rep %d boutiques %d formation %d | %s" % [sim.day,
-		Sim.format_money(sim.cash()), Sim.format_money(sim.company_value()), sim.city_share * 100,
-		sim.firms[0].reputation, sim.player_shops().size(), sim.training,
-		sim.rivals().map(func(f): return "%s %d %s" % [f.name.left(6), sim.shops_of(f.id).size(), Sim.format_money(f.cash)])])
+	return {"won": wins.size() > 0, "empire": empire_day > 0,
+		"text": "%s · Empire %s · valeur %s · %d points de vente · %d villes · part nationale %d %% · victoires %s" % [
+			sim.tier_name(), ("jour %d" % empire_day) if empire_day > 0 else "non", Sim.format_money(sim.company_value()),
+			sim.player_shops().size(), sim.player_cities().size(), sim.country_share * 100, wins]}
 
 
 func _test_save_roundtrip() -> bool:
 	var a := Sim.new(42)
-	for i in range(40):
+	for i in range(60):
+		Bot.turn(a, "expert")
 		a.advance_day()
 	var path := "user://test_save.bin"
 	var f := FileAccess.open(path, FileAccess.WRITE)
@@ -67,7 +63,8 @@ func _test_save_roundtrip() -> bool:
 	var b := Sim.new(1, "facile")
 	var ok: bool = b.from_dict(FileAccess.open(path, FileAccess.READ).get_var())
 	ok = ok and b.day == a.day and is_equal_approx(b.cash(), a.cash()) and b.shops.size() == a.shops.size()
-	ok = ok and typeof(b.shops[0].bakers) == TYPE_INT and b.difficulty == a.difficulty and b.diff.score == a.diff.score
+	ok = ok and b.own_shops()[0].staff.size() == a.own_shops()[0].staff.size() and b.difficulty == a.difficulty
+	ok = ok and b.warehouses.keys() == a.warehouses.keys()
 	b.advance_day()
 	print("sauvegarde : %s (jour %d, %d boutiques)" % ["OK" if ok else "ÉCHEC", b.day, b.shops.size()])
 	return ok

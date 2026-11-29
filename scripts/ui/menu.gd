@@ -79,13 +79,13 @@ func _clear(title: String) -> void:
 
 func _show_welcome() -> void:
 	_clear("Bienvenue")
-	right.add_child(K.note("Vous reprenez une modeste échoppe dans le Faubourg. Autour de vous, trois enseignes se disputent les six quartiers de la ville.", K.TEXT, 16))
+	right.add_child(K.note("Artisan indépendant avec une échoppe dans le Faubourg de Valmont, saurez-vous bâtir un empire mondial de la boulangerie ?", K.TEXT, 16))
 	for line in [
-		"Fixez vos prix et vos quantités, recrutez, agrandissez vos boutiques.",
-		"Ouvrez de nouvelles adresses ou rachetez celles de vos concurrents.",
-		"Honorez les commandes des hôtels, cantines et bureaux.",
-		"Tranchez des dilemmes : ententes secrètes, grèves, investisseurs…",
-		"Gagnez par la Fortune, la Domination ou le Monopole — sans vous faire épingler par l'Autorité de la concurrence.",
+		"Quatre types de clients par quartier : pressés, familles, gourmets, touristes. Choisissez votre positionnement et composez votre vitrine pour eux.",
+		"Recrutez boulangers, vendeurs, chefs et gérants : chacun a sa compétence, son salaire, son moral et sa fatigue.",
+		"Choisissez vos fournisseurs, gérez des stocks qui se périment, construisez des laboratoires centraux.",
+		"Affrontez des rivaux qui ont un visage : guerres des prix, débauchages, exclusivités, baux disputés…",
+		"Indépendant, chaîne locale, enseigne régionale, nationale, multinationale : 7 villes, 4 pays, franchises et rachats.",
 	]:
 		right.add_child(K.note("•  " + line, K.MUTED, 15))
 	right.add_child(K.button("Commencer une nouvelle partie", _show_new_game))

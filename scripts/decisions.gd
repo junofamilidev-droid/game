@@ -4,10 +4,18 @@ extends RefCounted
 const D := preload("res://scripts/data.gd")
 const C := preload("res://scripts/content.gd")
 const AI := preload("res://scripts/ai.gd")
+const Staff := preload("res://scripts/staff.gd")
+const Expansion := preload("res://scripts/expansion.gd")
 
 
 static func maybe_trigger(sim) -> void:
-	if not sim.pending_decision.is_empty() or sim.day < sim.next_decision_day:
+	if not sim.pending_decision.is_empty():
+		return
+	if not sim.decision_queue.is_empty():
+		sim.pending_decision = sim.decision_queue.pop_front()
+		sim._say("Décision à prendre : %s" % sim.pending_decision.title, "event")
+		return
+	if sim.day < sim.next_decision_day:
 		return
 	sim.next_decision_day = sim.day + sim.rng.randi_range(16, 30)
 	var pool: Array = []
@@ -32,8 +40,8 @@ static func maybe_trigger(sim) -> void:
 
 static func _context(sim, def: Dictionary):
 	var staff := 0
-	for s in sim.player_shops():
-		staff += s.bakers + s.sellers
+	for s in sim.own_shops():
+		staff += s.staff.size()
 	var ctx := {"staff_cost": sim.format_money(120.0 * staff), "staff_bonus": 120.0 * staff}
 	match def.get("needs", ""):
 		"rival":
@@ -51,11 +59,11 @@ static func _context(sim, def: Dictionary):
 				return null
 		"distressed_shop":
 			for s in sim.shops:
-				if s.firm != 0 and sim.distressed(s.firm) and sim.player_shop_in(s.district).is_empty():
+				if s.firm != 0 and sim.distressed(s.firm) and Expansion.can_enter(sim, s.district) == "":
 					ctx.shop_id = s.id
 					ctx.rival_id = s.firm
 					ctx.rival = sim.firms[s.firm].name
-					ctx.district = D.DISTRICTS[s.district].name
+					ctx.district = sim.district_label(s.district)
 					return ctx
 			return null
 	return ctx
@@ -80,12 +88,27 @@ static func resolve(sim, index: int) -> void:
 	var p: Dictionary = sim.pending_decision
 	if p.is_empty():
 		return
-	var def: Dictionary = C.DECISIONS.filter(func(d): return d.id == p.id)[0]
-	var opt: Dictionary = def.options[clampi(index, 0, def.options.size() - 1)]
+	# Les décisions déclenchées par les rivaux portent leurs propres options.
+	var options: Array = p.options if p.options.size() > 0 and p.options[0].has("effects") else \
+		C.DECISIONS.filter(func(d): return d.id == p.id)[0].options
+	var opt: Dictionary = options[clampi(index, 0, options.size() - 1)]
 	sim.pending_decision = {}
 	sim.stats.decisions = sim.stats.get("decisions", 0) + 1
-	sim._say("%s → %s" % [def.title, opt.label], "info")
-	apply(sim, opt.effects, p.ctx)
+	sim._say("%s → %s" % [p.title, opt.label], "info")
+	apply(sim, opt.effects, p.get("ctx", {}))
+	if not sim.decision_queue.is_empty():
+		sim.pending_decision = sim.decision_queue.pop_front()
+
+
+static func lease_outbid(sim, shop: Dictionary) -> void:
+	var f: Dictionary = sim.firms[shop.outbid_by]
+	sim.queue_decision({"id": "lease", "title": "Bail disputé",
+		"text": "Le bail de votre boutique %s arrive à échéance et %s propose au propriétaire un loyer bien plus élevé. Le propriétaire vous laisse une chance de vous aligner." \
+			% [sim.shop_label(shop), f.name],
+		"options": [
+			{"label": "S'aligner", "desc": "Loyer +40 %% (actuellement %s/jour)" % sim.format_money(sim.shop_rent(shop)), "effects": {"lease_pay": shop.id}},
+			{"label": "Partir", "desc": "Vous perdez la boutique, %s s'y installe" % f.name, "effects": {"lease_leave": shop.id}}],
+		"ctx": {"rival_id": f.id}})
 
 
 static func apply(sim, fx: Dictionary, ctx: Dictionary) -> void:
@@ -139,6 +162,39 @@ static func apply(sim, fx: Dictionary, ctx: Dictionary) -> void:
 		me.reputation = minf(100.0, me.reputation + 4.0)
 		sim.stats.cartel_reported = sim.stats.get("cartel_reported", 0) + 1
 		sim._say("%s est lourdement sanctionné par l'Autorité de la concurrence." % f.name, "good")
+	if fx.has("poach_keep"):
+		var found: Array = Staff.find(sim, fx.poach_keep)
+		if not found.is_empty():
+			found[1].salary = snappedf(found[1].salary * 1.25, 1.0)
+			found[1].morale = 95.0
+			sim._say("%s reste chez vous, avec un salaire revalorisé." % found[1].name, "good")
+	if fx.has("poach_let"):
+		var found: Array = Staff.find(sim, fx.poach_let)
+		if not found.is_empty():
+			found[0].staff.erase(found[1])
+			sim._say("%s part rejoindre %s." % [found[1].name, sim.firms[ctx.rival_id].name], "bad")
+			if found[0].staff.filter(func(e): return e.role == "boulanger" or e.role == "chef").is_empty() \
+					or found[0].staff.filter(func(e): return e.role == "vendeur").is_empty():
+				Staff.starter_team(sim, found[0])
+				sim._say("Des intérimaires sont appelés en urgence à la boutique %s." % sim.shop_label(found[0]), "info")
+	if fx.has("lease_pay"):
+		var shop: Dictionary = sim.shop_by_id(fx.lease_pay)
+		if not shop.is_empty():
+			shop.rent_factor *= 1.4
+			shop.lease_end = sim.day + D.LEASE_DAYS
+			shop.erase("outbid_by")
+	if fx.has("lease_leave"):
+		var shop: Dictionary = sim.shop_by_id(fx.lease_leave)
+		if not shop.is_empty():
+			var rival: Dictionary = sim.firms[ctx.rival_id]
+			var dist: String = shop.district
+			var site: int = shop.site
+			sim.shops.erase(shop)
+			if rival.alive:
+				var s: Dictionary = sim._open_shop_for(rival.id, dist, site)
+				AI.plan_production(sim, s)
+				AI.staff(sim, s)
+			sim._say("Vous quittez l'emplacement %s : %s s'y installe." % [sim.district_label(dist), rival.name], "bad")
 	if fx.has("buy_offer"):
 		var shop: Dictionary = sim.shop_by_id(ctx.get("shop_id", -1))
 		if not shop.is_empty() and shop.firm != 0:
@@ -157,7 +213,7 @@ static func weekly(sim) -> void:
 		var revenue28 := 0.0
 		for s in sim.player_shops():
 			revenue28 += s.last.get("revenue", 0.0) * 28.0
-		var fine := maxf(2000.0, revenue28 * 0.15)
+		var fine = maxf(2000.0, revenue28 * 0.15)
 		sim.firms[0].cash -= fine
 		sim.pending_fees += fine
 		sim.firms[0].reputation = maxf(0.0, sim.firms[0].reputation - 15.0)

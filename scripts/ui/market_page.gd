@@ -1,270 +1,178 @@
 extends "res://scripts/ui/page.gd"
-## Marché & concurrence : quartiers, parts de marché, ouverture, rachats, étude de marché.
+## Marché d'une ville : quartiers, clientèle, emplacements (libres ou occupés), parts de marché,
+## ouvertures, franchises et rachats.
 
 const ShareBar := preload("res://scripts/ui/share_bar.gd")
+const Market := preload("res://scripts/market.gd")
+const Expansion := preload("res://scripts/expansion.gd")
+
+const SEG_COLORS := {"presses": Color("7fb2e5"), "familles": Color("e0a458"), "gourmets": Color("c98bdb"),
+	"touristes": Color("6cc08b")}
+
+var city := D.HOME_CITY
+var potentials := {}           # cache : "quartier/emplacement" -> chiffre d'affaires estimé
 
 
 func structure_key() -> String:
 	var parts: Array = []
-	for sh in sim().shops:
-		parts.append("%d-%d-%s" % [sh.id, sh.firm, sh.district])
-	for f in sim().rivals():
-		parts.append(f.name)
-	return "%s|%s" % [",".join(parts), sim().study_active()]
+	for sh in sim().shops_in_city(city):
+		parts.append("%d-%d" % [sh.id, sh.firm])
+	return "%s|%s|%s|%d|%s" % [city, ",".join(parts), sim().study_active(), sim().tier, sim().day / 7]
 
 
 func build() -> void:
 	var s = sim()
-	var study: bool = s.study_active()
+	potentials.clear()
 
-	# --- Vue d'ensemble ---
-	var top := K.panel("Marché de la ville")
-	content.add_child(top)
-	var tb := K.body(top)
-	var bar = ShareBar.new()
-	bar.custom_minimum_size.y = 18
-	tb.add_child(bar)
-	var legend := K.hbox(14)
-	tb.add_child(legend)
-	var row := K.hbox(10)
-	tb.add_child(row)
-	var study_l := K.note("", K.MUTED, 13)
-	row.add_child(study_l)
-	row.add_child(K.spacer())
-	var study_b := K.button("Étude de marché · %s" % money(D.STUDY_COST), act(func(): s.commission_study()),
-		"Révèle pendant %d jours les parts de marché détaillées et la santé financière des concurrents." % D.STUDY_DAYS)
-	row.add_child(study_b)
-	var reg := K.note("")
-	tb.add_child(reg)
-	_legend(legend, study)
+	# --- Ville ---
+	var head := K.hbox(10)
+	content.add_child(head)
+	var picker := OptionButton.new()
+	for i in range(D.CITY_ORDER.size()):
+		var c: String = D.CITY_ORDER[i]
+		var present: bool = c in s.player_cities()
+		picker.add_item("%s%s (%s)" % ["● " if present else "", D.CITIES[c].name, D.COUNTRIES[D.CITIES[c].country].name])
+		if c == city:
+			picker.select(i)
+	picker.item_selected.connect(func(i):
+		city = D.CITY_ORDER[i]
+		main.refresh())
+	head.add_child(picker)
+	var why: String = Expansion.can_enter(s, s.district_order.filter(func(d): return s.districts[d].city == city)[0])
+	var info := K.note("", K.MUTED, 13)
+	head.add_child(info)
 	bind(func():
-		bar.set_segments(_city_segments(study))
-		study_l.text = ("Étude active jusqu'au jour %d" % s.study_until) if study \
-			else "Sans étude, seules vos propres parts sont connues."
-		study_b.disabled = s.cash() < D.STUDY_COST
-		var heat := "Autorité de la concurrence : vous détenez %d %% du marché." % int(round(s.city_share * 100))
-		if s.city_share >= 0.45:
-			heat += " Au-delà de 45 %, des enquêtes ont lieu : des prix nettement au-dessus de la référence seront sanctionnés."
-		else:
-			heat += " Elle enquête au-delà de 45 %."
-		reg.text = heat
-		reg.add_theme_color_override("font_color", K.BAD if s.city_share >= 0.45 else K.MUTED))
+		var present: bool = city in s.player_cities()
+		var t := "Vous détenez %d %% du marché de %s." % [int(s.share_in_city(city) * 100), D.CITIES[city].name] if present \
+			else "Implantation : %s." % (why if why != "" else "possible (coût d'entrée inclus dans la première ouverture)")
+		if present and s.share_in_city(city) >= s.ANTITRUST_SHARE:
+			t += " L'Autorité de la concurrence bloque désormais vos rachats ici."
+		info.text = t
+		info.add_theme_color_override("font_color", K.BAD if why != "" and not present else K.MUTED))
+
+	var top := K.panel("Parts de marché à %s" % D.CITIES[city].name)
+	content.add_child(top)
+	var bar = ShareBar.new()
+	bar.custom_minimum_size.y = 16
+	K.body(top).add_child(bar)
+	var legend := K.hbox(12)
+	K.body(top).add_child(legend)
+	var firms_here: Array = []
+	for sh in s.shops_in_city(city):
+		if not sh.firm in firms_here:
+			firms_here.append(sh.firm)
+	for fid in firms_here:
+		legend.add_child(K.dot(Color(s.firms[fid].color)))
+		legend.add_child(K.label("Vous" if fid == 0 else s.firms[fid].name, K.MUTED, 12))
+	bind(func():
+		var segs: Array = []
+		for fid in firms_here:
+			var sh: float = s.share_in_city(city, fid)
+			if fid == 0 or s.study_active():
+				segs.append({"value": sh, "color": Color(s.firms[fid].color), "label": "Vous" if fid == 0 else s.firms[fid].name})
+		if not s.study_active():
+			segs.append({"value": 1.0 - s.share_in_city(city), "color": Color("4a4d57"), "label": "Concurrents (étude requise)"})
+		bar.set_segments(segs))
 
 	# --- Quartiers ---
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 1
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 10)
 	content.add_child(grid)
-	for dist in D.DISTRICT_ORDER:
-		grid.add_child(_district_card(dist, study))
-
-	# --- Concurrents ---
-	var cp := K.panel("Concurrents")
-	content.add_child(cp)
-	var cb := K.body(cp)
-	var w := [165, 105, 70, 80, 55, 60, 100, 95, 50]
-	var head := K.hbox(0)
-	var titles := ["Enseigne", "Stratégie", "Boutiques", "Qualité", "Réput.", "Prix", "Trésorerie", "Résultat/j", "Part"]
-	for i in range(titles.size()):
-		head.add_child(K.cell(titles[i], w[i], K.MUTED, 12))
-	cb.add_child(head)
-	cb.add_child(HSeparator.new())
-	if s.rivals().is_empty():
-		cb.add_child(K.note("Aucun concurrent : vous êtes en situation de monopole. Gare aux nouveaux entrants si vos prix montent…", K.GOOD, 13))
-	for f in s.rivals():
-		var r := K.hbox(0)
-		cb.add_child(r)
-		var name_box := K.hbox(6)
-		name_box.custom_minimum_size.x = w[0]
-		name_box.add_child(K.dot(Color(f.color)))
-		name_box.add_child(K.label(f.name, K.TEXT, 14))
-		r.add_child(name_box)
-		r.add_child(K.cell(D.PERSONALITIES[f.personality].label, w[1], K.MUTED))
-		var n := K.cell("", w[2])
-		r.add_child(n)
-		r.add_child(K.cell(K.stars(s.quality(f.id)), w[3], K.ACCENT))
-		var rep := K.cell("", w[4])
-		r.add_child(rep)
-		var pr := K.cell("", w[5])
-		pr.tooltip_text = "Prix moyen par rapport à la référence des quartiers"
-		r.add_child(pr)
-		var cash_l := K.cell("?", w[6], K.MUTED)
-		r.add_child(cash_l)
-		var prof_l := K.cell("?", w[7], K.MUTED)
-		r.add_child(prof_l)
-		var share_l := K.cell("?", w[8], K.MUTED)
-		r.add_child(share_l)
-		var r2 := K.hbox(8)
-		cb.add_child(r2)
-		r2.add_child(K.gap(w[0]))
-		var state := K.label("", K.MUTED, 12)
-		r2.add_child(state)
-		r2.add_child(K.spacer())
-		var buy := K.button("", act(func(): s.buy_firm(f.id)), "Racheter l'enseigne entière : toutes ses boutiques passent sous votre nom (les doublons sont revendus).")
-		r2.add_child(buy)
-		cb.add_child(HSeparator.new())
-		bind(func():
-			n.text = str(s.shops_of(f.id).size())
-			rep.text = str(int(f.reputation))
-			pr.text = "%+d %%" % int(round((_price_index(f.id) - 1.0) * 100))
-			if study:
-				cash_l.text = money(f.cash)
-				cash_l.add_theme_color_override("font_color", K.BAD if f.cash < 5000 else K.TEXT)
-				var a: float = Sim._avg(f.profit_hist)
-				prof_l.text = money(a)
-				prof_l.add_theme_color_override("font_color", K.GOOD if a >= 0 else K.BAD)
-				share_l.text = "%d %%" % int(round(_firm_share(f.id) * 100))
-				share_l.add_theme_color_override("font_color", K.TEXT)
-			var price: float = s.firm_price(f.id)
-			buy.text = "Racheter l'enseigne · %s" % money(price)
-			if study:
-				state.text = "En difficulté : prix de rachat réduit" if s.distressed(f.id) else "Situation solide"
-				state.add_theme_color_override("font_color", K.BAD if s.distressed(f.id) else K.MUTED)
-			else:
-				state.text = "Santé financière inconnue (étude requise)"
-			buy.disabled = s.cash() < price)
+	for dist in s.district_order:
+		if s.districts[dist].city == city:
+			grid.add_child(_district_card(dist))
 
 
-func _district_card(dist: String, study: bool) -> Control:
+func _district_card(dist: String) -> Control:
 	var s = sim()
-	var d: Dictionary = D.DISTRICTS[dist]
+	var d: Dictionary = s.districts[dist]
+	var arch: Dictionary = D.ARCHETYPES[d.archetype]
 	var p := K.panel()
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var b := K.body(p)
 	var title := K.hbox(8)
 	title.add_child(K.label(d.name, K.ACCENT, 16))
+	title.add_child(K.label(arch.name, K.MUTED, 12))
 	b.add_child(title)
-	b.add_child(K.note("%s %d clients/j · richesse ×%.2f · loyer ×%.1f" % [d.blurb, d.pop, d.wealth, d.rent]))
-	var bar = ShareBar.new()
-	b.add_child(bar)
-	bind(func(): bar.set_segments(_district_segments(dist, study)))
-
-	var mine: Dictionary = s.player_shop_in(dist)
-	for sh in s.shops_in(dist):
-		var f: Dictionary = s.firms[sh.firm]
-		var r := K.hbox(6)
-		r.add_child(K.dot(Color(f.color)))
-		var who := K.cell(f.name if sh.firm != 0 else "Vous", 105, K.TEXT, 13)
-		who.tooltip_text = "%s · %s" % [f.name, D.SHOP_LEVELS[sh.level].name]
-		r.add_child(who)
-		r.add_child(K.cell(D.SHOP_LEVELS[sh.level].name, 80, K.MUTED, 12))
-		var idx := K.cell("", 44, K.MUTED, 12)
-		idx.tooltip_text = "Prix moyen vs référence du quartier"
-		r.add_child(idx)
-		b.add_child(r)
-		var buy: Button = null
-		if sh.firm != 0:
-			buy = K.button("", act(func(): s.buy_shop(sh)), "Racheter cette boutique (personnel et agrandissements compris)")
-			r.add_child(K.spacer())
-			r.add_child(buy)
-		bind(func():
-			idx.text = "%+d %%" % int(round((_shop_price_index(sh) - 1.0) * 100))
-			if buy:
-				var price: float = s.shop_price(sh)
-				buy.text = "Racheter %s" % money(price)
-				buy.disabled = not mine.is_empty() or s.cash() < price)
-	if s.shops_in(dist).is_empty():
-		b.add_child(K.label("Aucune boulangerie : quartier à prendre !", K.GOOD, 13))
-
-	if mine.is_empty():
-		var r := K.hbox(8)
-		var pot := K.note("")
-		r.add_child(pot)
-		r.add_child(K.spacer())
-		var open := K.button("", act(func(): s.open_shop(dist)))
-		r.add_child(open)
-		b.add_child(r)
-		bind(func():
-			pot.text = "Potentiel : ~%s de CA/j" % money(_potential(dist))
-			open.text = "Ouvrir · %s" % money(s.open_cost(dist))
-			open.disabled = s.cash() < s.open_cost(dist))
-	else:
-		var r := K.hbox(8)
-		r.add_child(K.label("Votre boutique est ici.", K.GOOD, 12))
-		r.add_child(K.spacer())
-		r.add_child(K.button("Gérer ›", func(): main.select_shop(mine.id)))
-		b.add_child(r)
+	b.add_child(K.note("%d clients/j · pouvoir d'achat ×%.2f · loyers ×%.2f" % [d.pop, d.wealth, d.rent], K.MUTED, 12))
+	# Clientèle
+	var mixbar = ShareBar.new()
+	var segs: Array = []
+	for seg in D.SEGMENT_ORDER:
+		segs.append({"value": arch.mix[seg], "color": SEG_COLORS[seg], "label": D.SEGMENTS[seg].name})
+	mixbar.set_segments(segs)
+	b.add_child(mixbar)
+	# Parts de marché du quartier
+	var share_l := K.label("", K.MUTED, 12)
+	b.add_child(share_l)
+	bind(func():
+		var v: float = s.share_in_district(dist)
+		share_l.text = "Votre part dans le quartier : %d %%" % int(v * 100) if s.shops_in(dist).any(func(x): return x.firm == 0) else "")
+	# Emplacements
+	for i in range(d.sites.size()):
+		var site: Dictionary = d.sites[i]
+		var owner = s.site_owner(dist, i)
+		var row := K.hbox(6)
+		b.add_child(row)
+		var site_l := K.cell(site.name, 130, K.TEXT, 13)
+		site_l.tooltip_text = "Passage ×%.2f · loyer ×%.2f" % [site.traffic, site.rent]
+		site_l.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.add_child(site_l)
+		if owner == null:
+			var pot := K.cell("", 110, K.MUTED, 12)
+			row.add_child(pot)
+			row.add_child(K.spacer())
+			var open := K.button("", act(func(): s.open_shop(dist, i)))
+			row.add_child(open)
+			var fr := K.button("Franchiser", act(func(): s.open_franchise(dist, i)),
+				"Un franchisé ouvre sous votre marque : il vous verse %s puis %d %% de son CA" % [money(D.FRANCHISE_FEE), int(D.FRANCHISE_ROYALTY * 100)])
+			row.add_child(fr)
+			bind(func():
+				var key := "%s/%d" % [dist, i]
+				if not potentials.has(key):
+					potentials[key] = _potential(dist, i)
+				pot.text = "≈ %s/j" % money(potentials[key])
+				pot.tooltip_text = "Chiffre d'affaires estimé d'une échoppe au modèle de votre enseigne"
+				var cost: float = Expansion.open_cost(s, dist, i)
+				open.text = "Ouvrir · %s" % money(cost)
+				var block: String = Expansion.can_enter(s, dist)
+				open.disabled = s.cash() < cost or block != ""
+				open.tooltip_text = block
+				fr.visible = s.has_unlock("franchise")
+				fr.disabled = block != "" or s.cash() < Expansion.open_cost(s, dist, i, true))
+		else:
+			var f: Dictionary = s.firms[owner.firm]
+			var who := K.hbox(4)
+			who.custom_minimum_size.x = 150
+			who.add_child(K.dot(Color(f.color)))
+			who.add_child(K.label(("Vous" + (" (franchise)" if owner.franchise else "")) if owner.firm == 0 else f.name, K.TEXT, 13))
+			row.add_child(who)
+			var pos_l := K.cell(D.POSITIONS[owner.position].name, 90, K.MUTED, 12)
+			pos_l.tooltip_text = "%s · %d produits" % [D.SHOP_LEVELS[owner.level].name, owner.catalog.size()]
+			row.add_child(pos_l)
+			row.add_child(K.spacer())
+			if owner.firm == 0:
+				row.add_child(K.button("Gérer ›", func(): main.select_shop(owner.id)))
+			else:
+				var buy := K.button("", act(func(): s.buy_shop(owner)))
+				row.add_child(buy)
+				bind(func():
+					var price: float = s.shop_price(owner)
+					buy.text = "Racheter · %s" % money(price)
+					var block: String = Expansion.can_enter(s, dist)
+					if block == "":
+						block = s.antitrust_block(dist)
+					buy.disabled = s.cash() < price or block != ""
+					buy.tooltip_text = block if block != "" else "Rachat avec son équipe et ses agrandissements")
 	return p
 
 
-# --- Calculs d'analyse ------------------------------------------------------
-func _potential(dist: String) -> float:
-	## Chiffre d'affaires estimé d'une nouvelle échoppe du joueur dans ce quartier.
+func _potential(dist: String, site: int) -> float:
 	var s = sim()
-	var ref: Dictionary = s.player_shops()[0]
-	var fake := {"id": -1, "firm": 0, "district": dist, "level": 0, "prices": ref.prices}
-	var total := 0.0
+	var prices := {}
 	for pid in D.PRODUCT_ORDER:
-		if s.unlocked[pid]:
-			total += s.district_demand(dist, pid) * s.share_of(fake, pid) * ref.prices[pid]
-	return total
-
-
-func _shop_price_index(sh: Dictionary) -> float:
-	var t := 0.0
-	for pid in ["baguette", "croissant"]:
-		t += sh.prices[pid] / sim().ref_price(pid, sh.district)
-	return t / 2.0
-
-
-func _price_index(firm_id: int) -> float:
-	var list: Array = sim().shops_of(firm_id)
-	if list.is_empty():
-		return 1.0
-	var t := 0.0
-	for sh in list:
-		t += _shop_price_index(sh)
-	return t / list.size()
-
-
-func _firm_share(firm_id: int) -> float:
-	var total := 0.0
-	var mine := 0.0
-	for dist in D.DISTRICT_ORDER:
-		var st: Dictionary = sim().district_stats.get(dist, {})
-		total += st.get("value", 0.0)
-		mine += st.get("by_firm", {}).get(firm_id, 0.0)
-	return 0.0 if total <= 0.0 else mine / total
-
-
-func _city_segments(study: bool) -> Array:
-	var s = sim()
-	var segs: Array = [{"value": s.city_share, "color": Color(s.firms[0].color), "label": "Vous"}]
-	if study:
-		for f in s.rivals():
-			segs.append({"value": _firm_share(f.id), "color": Color(f.color), "label": f.name})
-	else:
-		segs.append({"value": 1.0 - s.city_share, "color": Color("4a4d57"), "label": "Concurrents"})
-	return segs
-
-
-func _district_segments(dist: String, study: bool) -> Array:
-	var s = sim()
-	var st: Dictionary = s.district_stats.get(dist, {})
-	var total: float = st.get("value", 0.0)
-	if total <= 0.0:
-		return []
-	var by: Dictionary = st.get("by_firm", {})
-	var mine: float = by.get(0, 0.0) / total
-	var segs: Array = [{"value": mine, "color": Color(s.firms[0].color), "label": "Vous"}]
-	if study:
-		for fid in by:
-			if fid != 0 and s.firms[fid].alive:
-				segs.append({"value": by[fid] / total, "color": Color(s.firms[fid].color), "label": s.firms[fid].name})
-	else:
-		segs.append({"value": 1.0 - mine, "color": Color("4a4d57"), "label": "Concurrents"})
-	return segs
-
-
-func _legend(parent: Control, study: bool) -> void:
-	var s = sim()
-	var entries: Array = [[s.firms[0].color, "Vous"]]
-	if study:
-		for f in s.rivals():
-			entries.append([f.color, f.name])
-	else:
-		entries.append(["4a4d57", "Concurrents"])
-	for e in entries:
-		parent.add_child(K.dot(Color(e[0])))
-		parent.add_child(K.label(e[1], K.MUTED, 12))
+		prices[pid] = Market.ref_price(s, pid, dist) * D.POSITIONS[s.brand_position].price_anchor
+	var cat: Array = s.brand_catalog.filter(func(p): return s.unlocked[p]).slice(0, D.SHOP_LEVELS[0].slots)
+	return Market.potential(s, dist, site, s.brand_position, cat, prices).revenue

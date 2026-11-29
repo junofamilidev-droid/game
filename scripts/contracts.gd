@@ -1,33 +1,50 @@
 extends RefCounted
 ## Contrats professionnels : livraisons quotidiennes à prix négocié, pénalités en cas de manque.
+## Les clients apparaissent dans les quartiers des villes où le joueur a des boutiques en propre.
 
 const D := preload("res://scripts/data.gd")
 const C := preload("res://scripts/content.gd")
+const Market := preload("res://scripts/market.gd")
 
 
 static func refresh_offers(sim) -> void:
 	sim.contract_offers = sim.contract_offers.filter(func(o): return o.expires >= sim.day)
 	var busy: Array = sim.contracts.map(func(c): return c.client) + sim.contract_offers.map(func(o): return o.client)
-	var n_shops: int = sim.player_shops().size()
+	var cities: Array = []
+	for s in sim.own_shops():
+		var c: String = sim.city_of(s)
+		if not c in cities:
+			cities.append(c)
+	if cities.is_empty():
+		return
+	var n_shops: int = sim.own_shops().size()
 	var tries := 0
-	while sim.contract_offers.size() < C.MAX_OFFERS and tries < 12:
+	while sim.contract_offers.size() < C.MAX_OFFERS + mini(3, cities.size() - 1) and tries < 20:
 		tries += 1
-		var client: Dictionary = C.CLIENTS[sim.rng.randi() % C.CLIENTS.size()]
-		if client.name in busy:
+		var city: String = cities[sim.rng.randi() % cities.size()]
+		var dists: Array = sim.district_order.filter(func(d): return sim.districts[d].city == city)
+		var dist: String = dists[sim.rng.randi() % dists.size()]
+		var arch: String = sim.districts[dist].archetype
+		var templates: Array = C.CLIENTS.filter(func(t): return arch in t.archetypes)
+		if templates.is_empty():
 			continue
-		var products: Array = client.products.filter(func(p): return sim.unlocked[p])
+		var t: Dictionary = templates[sim.rng.randi() % templates.size()]
+		var client: String = "%s (%s)" % [t.name, D.CITIES[city].name]
+		if client in busy:
+			continue
+		var products: Array = t.products.filter(func(p): return sim.unlocked[p] and Market.available(sim, p))
 		if products.is_empty():
 			continue
 		var pid: String = products[sim.rng.randi() % products.size()]
 		var r: Array = C.CONTRACT_QTY[pid]
-		var qty := maxi(1, int(sim.rng.randi_range(r[0], r[1]) * (0.6 + 0.2 * mini(n_shops, 5))))
+		var qty = maxi(1, int(sim.rng.randi_range(r[0], r[1]) * (0.6 + 0.15 * mini(n_shops, 8))))
 		var step := 0.05 if D.PRODUCTS[pid].base_price < 5.0 else 0.5
-		var price := snappedf(sim.ref_price(pid, client.district) * sim.rng.randf_range(0.8, 0.95), step)
-		sim.contract_offers.append({"id": sim.next_contract_id, "client": client.name, "district": client.district,
+		var price = snappedf(Market.ref_price(sim, pid, dist) * sim.rng.randf_range(0.8, 0.95), step)
+		sim.contract_offers.append({"id": sim.next_contract_id, "client": client, "district": dist,
 			"pid": pid, "qty": qty, "days": sim.rng.randi_range(2, 6) * 7, "price": price,
 			"penalty": snappedf(price * 1.5, 0.05), "expires": sim.day + 10})
 		sim.next_contract_id += 1
-		busy.append(client.name)
+		busy.append(client)
 
 
 static func contract_labor(sim, shop_id: int) -> float:
@@ -43,29 +60,38 @@ static func spare_capacity(sim, shop: Dictionary) -> float:
 
 
 static func best_shop(sim, offer: Dictionary) -> Dictionary:
-	var local: Dictionary = sim.player_shop_in(offer.district)
-	if not local.is_empty():
-		return local
+	## Boutique en propre la plus disponible, de préférence dans le quartier puis la ville du client.
+	var city: String = sim.districts[offer.district].city
 	var best: Dictionary = {}
-	for s in sim.player_shops():
-		if best.is_empty() or spare_capacity(sim, s) > spare_capacity(sim, best):
+	var best_score = -INF
+	for s in sim.own_shops():
+		if sim.city_of(s) != city:
+			continue
+		var score: float = spare_capacity(sim, s) + (10000.0 if s.district == offer.district else 0.0)
+		if score > best_score:
+			best_score = score
 			best = s
 	return best
 
 
 static func delivery_price(sim, offer: Dictionary, shop: Dictionary) -> float:
 	## Livrer depuis un autre quartier coûte 10 % du prix (transport).
+	if shop.is_empty():
+		return offer.price
 	return offer.price * (1.0 if shop.district == offer.district else 0.9)
 
 
 static func accept(sim, offer_id: int) -> bool:
-	if sim.contracts.size() >= C.MAX_CONTRACTS:
-		sim._say("Vous honorez déjà %d contrats : c'est le maximum." % C.MAX_CONTRACTS, "bad")
+	if sim.contracts.size() >= max_contracts(sim):
+		sim._say("Vous honorez déjà %d contrats : c'est le maximum pour votre taille." % max_contracts(sim), "bad")
 		return false
 	for o in sim.contract_offers:
 		if o.id != offer_id:
 			continue
-		var shop := best_shop(sim, o)
+		var shop = best_shop(sim, o)
+		if shop.is_empty():
+			sim._say("Aucune boutique en propre dans cette ville pour livrer ce client.", "bad")
+			return false
 		var c: Dictionary = o.duplicate()
 		c.shop = shop.id
 		c.price = delivery_price(sim, o, shop)
@@ -74,10 +100,14 @@ static func accept(sim, offer_id: int) -> bool:
 		c.required = 0
 		sim.contracts.append(c)
 		sim.contract_offers.erase(o)
-		sim._say("Contrat signé avec %s : %d %s/jour pendant %d jours (livré par la boutique du %s)." \
-			% [c.client, c.qty, D.PRODUCTS[c.pid].name.to_lower(), c.days, D.DISTRICTS[shop.district].name], "good")
+		sim._say("Contrat signé avec %s : %d %s/jour pendant %d jours (livré par la boutique %s)." \
+			% [c.client, c.qty, D.PRODUCTS[c.pid].name.to_lower(), c.days, sim.shop_label(shop)], "good")
 		return true
 	return false
+
+
+static func max_contracts(sim) -> int:
+	return C.MAX_CONTRACTS + sim.own_shops().size() / 3
 
 
 static func decline(sim, offer_id: int) -> void:
@@ -109,7 +139,7 @@ static func settle(sim, shop: Dictionary, delivered: Dictionary) -> Dictionary:
 	## Répartit les unités livrées entre les contrats de la boutique et facture.
 	var revenue := 0.0
 	var penalty := 0.0
-	var left := delivered.duplicate()
+	var left = delivered.duplicate()
 	for c in sim.contracts.duplicate():
 		if c.shop != shop.id:
 			continue
@@ -135,6 +165,12 @@ static func settle(sim, shop: Dictionary, delivered: Dictionary) -> Dictionary:
 
 
 static func _reassign_orphans(sim) -> void:
-	for c in sim.contracts:
-		if sim.shop_by_id(c.shop).is_empty() or sim.shop_by_id(c.shop).firm != 0:
-			c.shop = best_shop(sim, c).id
+	for c in sim.contracts.duplicate():
+		var s: Dictionary = sim.shop_by_id(c.shop)
+		if s.is_empty() or s.firm != 0 or s.franchise:
+			var alt = best_shop(sim, c)
+			if alt.is_empty():
+				sim.contracts.erase(c)
+				sim._say("Contrat avec %s annulé : plus de boutique pour le livrer." % c.client, "bad")
+			else:
+				c.shop = alt.id

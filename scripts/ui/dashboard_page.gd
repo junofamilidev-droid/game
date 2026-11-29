@@ -3,12 +3,13 @@ extends "res://scripts/ui/page.gd"
 
 const Chart := preload("res://scripts/ui/charts.gd")
 const C := preload("res://scripts/content.gd")
+const Expansion := preload("res://scripts/expansion.gd")
 
 
 func structure_key() -> String:
 	var parts: Array = []
 	for s in sim().player_shops():
-		parts.append("%d" % s.id)
+		parts.append("%d-%s" % [s.id, s.position])
 	return ",".join(parts)
 
 
@@ -21,35 +22,58 @@ func build() -> void:
 	_kpi(kpis, "Chiffre d'affaires d'hier", func(): return money(s.last_report.get("revenue", 0.0)), func(): return K.TEXT)
 	_kpi(kpis, "Résultat d'hier", func(): return money(s.last_report.get("profit", 0.0)),
 		func(): return K.GOOD if s.last_report.get("profit", 0.0) >= 0 else K.BAD)
-	_kpi(kpis, "Part de marché (ville)", func(): return "%d %%" % int(round(s.city_share * 100)), func(): return K.ACCENT)
+	_kpi(kpis, "Part de marché (pays)", func(): return "%d %%" % int(round(s.country_share * 100)), func(): return K.ACCENT)
 	_kpi(kpis, "Valeur de l'entreprise", func(): return money(s.company_value()), func(): return K.TEXT)
 
 	# --- Graphiques ---
 	var charts := K.hbox(10)
 	content.add_child(charts)
 	var cash_chart = _chart(charts, "Trésorerie et résultat journalier", false)
-	var share_chart = _chart(charts, "Part de marché de la ville", true)
+	var share_chart = _chart(charts, "Part de marché à %s" % D.CITIES[D.HOME_CITY].name, true)
 	share_chart.line_color = K.GOOD
 	bind(func():
 		cash_chart.set_data(s.history_cash, s.history_profit)
 		share_chart.set_data(s.history_share))
 
+	# --- Statut ---
+	var tp := K.panel("Statut : prochain palier")
+	content.add_child(tp)
+	var tl := K.note("", K.TEXT, 14)
+	K.body(tp).add_child(tl)
+	bind(func():
+		if s.tier + 1 >= D.TIERS.size():
+			tl.text = "%s — vous êtes au sommet." % s.tier_name()
+			return
+		var nxt: Dictionary = D.TIERS[s.tier + 1]
+		var fp: Dictionary = Expansion.footprint(s)
+		var labels := {"shops": "boutiques en propre", "outlets": "points de vente", "cities": "villes", "countries": "pays"}
+		var parts: Array = []
+		for k in nxt.req:
+			parts.append("%d/%d %s" % [mini(fp.get(k, 0), nxt.req[k]), nxt.req[k], labels[k]])
+		tl.text = "%s → %s : %s. Débloque : %s" % [s.tier_name(), nxt.name, " · ".join(parts), nxt.perks])
+
 	# --- Boutiques ---
-	var p := K.panel("Vos boutiques")
+	var p := K.panel("Vos points de vente")
 	content.add_child(p)
 	var box := K.body(p)
-	var widths := [150, 150, 80, 90, 90, 90, 90]
+	var widths := [190, 120, 70, 90, 90, 90, 70]
 	var head := K.hbox(0)
 	for i in range(7):
-		head.add_child(K.cell(["Quartier", "Taille", "Équipe", "CA hier", "Résultat", "Moy. 28 j", "Part quart."][i],
+		head.add_child(K.cell(["Boutique", "Positionnement", "Équipe", "CA hier", "Résultat", "Moy. 28 j", "Fidélité"][i],
 			widths[i], K.MUTED, 12))
 	box.add_child(head)
 	box.add_child(HSeparator.new())
-	for shop in s.player_shops():
+	var mine: Array = s.player_shops()
+	mine.sort_custom(func(a, b): return s.shop_label(a).split(" · ")[1] + s.shop_label(a) < s.shop_label(b).split(" · ")[1] + s.shop_label(b))
+	var last_city := ""
+	for shop in mine:
+		var city: String = s.city_of(shop)
+		if city != last_city:
+			last_city = city
+			box.add_child(K.label(D.CITIES[city].name, K.ACCENT, 13))
 		var row := K.hbox(0)
-		row.add_child(K.cell(D.DISTRICTS[shop.district].name, widths[0]))
-		var size_l := K.cell("", widths[1], K.MUTED)
-		row.add_child(size_l)
+		row.add_child(K.cell(("◇ " if shop.franchise else "") + s.districts[shop.district].name, widths[0]))
+		row.add_child(K.cell(D.POSITIONS[shop.position].name, widths[1], K.MUTED))
 		var staff_l := K.cell("", widths[2], K.MUTED)
 		row.add_child(staff_l)
 		var rev := K.cell("", widths[3])
@@ -58,23 +82,25 @@ func build() -> void:
 		row.add_child(prof)
 		var avg := K.cell("", widths[5])
 		row.add_child(avg)
-		var share := K.cell("", widths[6], K.ACCENT)
-		row.add_child(share)
+		var loy := K.cell("", widths[6], K.ACCENT)
+		row.add_child(loy)
 		row.add_child(K.button("Gérer ›", func(): main.select_shop(shop.id)))
 		box.add_child(row)
 		bind(func():
-			size_l.text = D.SHOP_LEVELS[shop.level].name + (" · gérant" if shop.manager else "")
-			staff_l.text = "%d B · %d V" % [shop.bakers, shop.sellers]
+			staff_l.text = "franchisé" if shop.franchise else "%d pers." % shop.staff.size()
 			var last: Dictionary = shop.last
 			rev.text = money(last.get("revenue", 0.0))
-			prof.text = money(last.get("profit", 0.0))
-			prof.add_theme_color_override("font_color", K.GOOD if last.get("profit", 0.0) >= 0 else K.BAD)
-			var a: float = Sim._avg(shop.profit_hist)
-			avg.text = money(a)
-			avg.add_theme_color_override("font_color", K.GOOD if a >= 0 else K.BAD)
-			var st: Dictionary = s.district_stats.get(shop.district, {})
-			var v: float = st.get("value", 0.0)
-			share.text = "%d %%" % int(round(st.get("by_firm", {}).get(0, 0.0) / v * 100)) if v > 0 else "—")
+			if shop.franchise:
+				prof.text = "+" + money(last.get("revenue", 0.0) * D.FRANCHISE_ROYALTY)
+				prof.add_theme_color_override("font_color", K.GOOD)
+				avg.text = "redevance"
+			else:
+				prof.text = money(last.get("profit", 0.0))
+				prof.add_theme_color_override("font_color", K.GOOD if last.get("profit", 0.0) >= 0 else K.BAD)
+				var a: float = Sim._avg(shop.profit_hist)
+				avg.text = money(a)
+				avg.add_theme_color_override("font_color", K.GOOD if a >= 0 else K.BAD)
+			loy.text = "%d %%" % int(shop.loyalty * 100))
 	box.add_child(K.label("Ouvrez de nouvelles boutiques depuis l'onglet « Marché ».", K.MUTED, 12))
 
 	# --- Campagne ---
@@ -100,16 +126,20 @@ func build() -> void:
 	var g := K.panel("Objectifs de victoire (un seul suffit)")
 	content.add_child(g)
 	var gb := K.body(g)
+	_goal(gb, "Empire", "Statut « Empire mondial » (4 pays, 50 points de vente)",
+		func(): return float(s.tier) / (D.TIERS.size() - 1),
+		func(): return s.tier_name(), func(): return s.victories.empire)
 	_goal(gb, "Fortune", "Valeur de l'entreprise ≥ %s" % money(D.GOAL_VALUE),
 		func(): return clampf(s.company_value() / D.GOAL_VALUE, 0.0, 1.0),
 		func(): return money(maxf(0.0, s.company_value())), func(): return s.victories.fortune)
-	_goal(gb, "Domination", "≥ %d %% du marché de la ville pendant %d jours" % [int(D.GOAL_SHARE * 100), D.GOAL_SHARE_DAYS],
-		func(): return clampf(s.city_share / D.GOAL_SHARE, 0.0, 1.0) if s.share_days == 0 else float(s.share_days) / D.GOAL_SHARE_DAYS,
-		func(): return "%d %% · %d / %d jours" % [int(s.city_share * 100), s.share_days, D.GOAL_SHARE_DAYS],
+	_goal(gb, "Domination", "≥ %d %% du marché national pendant %d jours" % [int(D.GOAL_SHARE * 100), D.GOAL_SHARE_DAYS],
+		func(): return clampf(s.country_share / D.GOAL_SHARE, 0.0, 1.0) if s.share_days == 0 else float(s.share_days) / D.GOAL_SHARE_DAYS,
+		func(): return "%d %% · %d / %d jours" % [int(s.country_share * 100), s.share_days, D.GOAL_SHARE_DAYS],
 		func(): return s.victories.domination)
-	_goal(gb, "Monopole", "Plus aucun concurrent en ville (faillite ou rachat)",
-		func(): return 1.0 - clampf(s.rivals().size() / 3.0, 0.0, 1.0),
-		func(): return "%d concurrent(s) restant(s)" % s.rivals().size(), func(): return s.victories.monopole)
+	_goal(gb, "Monopole", "Plus aucun concurrent à %s" % D.CITIES[D.HOME_CITY].name,
+		func(): return s.city_share,
+		func(): return "%d concurrent(s) en ville" % s.shops_in_city(D.HOME_CITY).filter(func(x): return x.firm != 0).size(),
+		func(): return s.victories.monopole)
 
 
 func _kpi(parent: Control, caption: String, value_fn: Callable, color_fn: Callable) -> void:

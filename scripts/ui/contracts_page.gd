@@ -2,6 +2,7 @@ extends "res://scripts/ui/page.gd"
 ## Contrats professionnels : offres à accepter, contrats en cours.
 
 const Contracts := preload("res://scripts/contracts.gd")
+const Market := preload("res://scripts/market.gd")
 const C := preload("res://scripts/content.gd")
 
 
@@ -15,7 +16,7 @@ func build() -> void:
 	var s = sim()
 
 	# --- En cours ---
-	var p := K.panel("Contrats en cours (%d/%d)" % [s.contracts.size(), C.MAX_CONTRACTS])
+	var p := K.panel("Contrats en cours (%d/%d)" % [s.contracts.size(), Contracts.max_contracts(s)])
 	content.add_child(p)
 	var b := K.body(p)
 	if s.contracts.is_empty():
@@ -25,10 +26,10 @@ func build() -> void:
 		var row := K.hbox(10)
 		var col := K.vbox(2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		col.add_child(K.label("%s · %s" % [c.client, D.DISTRICTS[c.district].name], K.TEXT, 15))
+		col.add_child(K.label("%s · %s" % [c.client, sim().districts[c.district].name], K.TEXT, 15))
 		col.add_child(K.label("%d %s/jour à %.2f € · pénalité %.2f €/unité manquante · livré par %s" \
 			% [c.qty, D.PRODUCTS[c.pid].name.to_lower(), c.price, c.penalty,
-			"la boutique du " + D.DISTRICTS[shop.district].name if not shop.is_empty() else "?"], K.MUTED, 12))
+			"la boutique " + sim().shop_label(shop) if not shop.is_empty() else "?"], K.MUTED, 12))
 		var prog := K.progress(6)
 		col.add_child(prog)
 		var stat := K.label("", K.MUTED, 12)
@@ -52,17 +53,17 @@ func build() -> void:
 	var o := K.panel("Offres de la semaine")
 	content.add_child(o)
 	var ob := K.body(o)
-	ob.add_child(K.note("Nouvelles offres chaque lundi. Une offre expire au bout de 10 jours. Livrer hors du quartier du client coûte 10 % du prix.", K.MUTED, 12))
+	ob.add_child(K.note("Nouvelles offres chaque lundi dans les villes où vous avez des boutiques en propre. Une offre expire au bout de 10 jours. Livrer hors du quartier du client coûte 10 % du prix.", K.MUTED, 12))
 	if s.contract_offers.is_empty():
 		ob.add_child(K.label("Aucune offre pour le moment.", K.MUTED, 13))
 	for offer in s.contract_offers:
 		var row := K.hbox(10)
 		var col := K.vbox(2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		col.add_child(K.label("%s · %s" % [offer.client, D.DISTRICTS[offer.district].name], K.ACCENT, 15))
+		col.add_child(K.label("%s · %s" % [offer.client, sim().districts[offer.district].name], K.ACCENT, 15))
 		col.add_child(K.label("%d %s/jour pendant %d jours · %.2f €/unité (réf. %.2f €) · pénalité %.2f €" \
 			% [offer.qty, D.PRODUCTS[offer.pid].name.to_lower(), offer.days, offer.price,
-			s.ref_price(offer.pid, offer.district), offer.penalty], K.TEXT, 13))
+			Market.ref_price(s, offer.pid, offer.district), offer.penalty], K.TEXT, 13))
 		var info := K.note("")
 		col.add_child(info)
 		row.add_child(col)
@@ -79,8 +80,12 @@ func build() -> void:
 			var need: float = offer.qty * D.PRODUCTS[offer.pid].labor
 			var spare: float = Contracts.spare_capacity(s, shop)
 			var price: float = Contracts.delivery_price(s, offer, shop)
-			info.text = "Livré par la boutique du %s à %.2f € · chiffre d'affaires total %s · travail requis %d pts/j (disponible : %d) · expire dans %d j" \
-				% [D.DISTRICTS[shop.district].name, price, money(offer.qty * offer.days * price), need, maxf(spare, 0.0),
+			if shop.is_empty():
+				info.text = "Aucune boutique en propre dans cette ville pour livrer ce client."
+				accept.disabled = true
+				return
+			info.text = "Livré par la boutique %s à %.2f € · chiffre d'affaires total %s · travail requis %d pts/j (disponible : %d) · expire dans %d j" \
+				% [s.shop_label(shop), price, money(offer.qty * offer.days * price), need, maxf(spare, 0.0),
 				offer.expires - s.day]
 			info.add_theme_color_override("font_color", K.BAD if spare < need else K.MUTED)
-			accept.disabled = s.contracts.size() >= C.MAX_CONTRACTS)
+			accept.disabled = s.contracts.size() >= Contracts.max_contracts(s))

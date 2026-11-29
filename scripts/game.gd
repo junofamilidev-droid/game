@@ -10,11 +10,14 @@ const Profile := preload("res://scripts/profile.gd")
 const OptionsPanel := preload("res://scripts/ui/options_panel.gd")
 
 const PAGES := [
-	["Tableau de bord", preload("res://scripts/ui/dashboard_page.gd")],
+	["Tableau", preload("res://scripts/ui/dashboard_page.gd")],
 	["Boutiques", preload("res://scripts/ui/shops_page.gd")],
-	["Marché & concurrence", preload("res://scripts/ui/market_page.gd")],
+	["Équipes", preload("res://scripts/ui/staff_page.gd")],
+	["Marché", preload("res://scripts/ui/market_page.gd")],
+	["Rivaux", preload("res://scripts/ui/rivals_page.gd")],
+	["Expansion", preload("res://scripts/ui/expansion_page.gd")],
+	["Achats", preload("res://scripts/ui/supply_page.gd")],
 	["Contrats", preload("res://scripts/ui/contracts_page.gd")],
-	["Approvisionnement", preload("res://scripts/ui/supply_page.gd")],
 	["Entreprise", preload("res://scripts/ui/company_page.gd")],
 ]
 const SPEEDS := [0.0, 1.0, 2.0, 4.0, 8.0]
@@ -41,7 +44,7 @@ func setup(app_node, simulation, fresh: bool) -> void:
 	sim.message.connect(log_line)
 	sim.notified.connect(toast)
 	if fresh:
-		log_line("Bienvenue chez %s ! Votre échoppe du Faubourg fait face à La Mie Dorée." % sim.company_name, "info")
+		log_line("Bienvenue chez %s ! Votre échoppe du Faubourg de Valmont ouvre ses portes." % sim.company_name, "info")
 		log_line("Suivez les objectifs du bandeau : ils vous guident pas à pas. Le jeu démarre en pause.", "info")
 	else:
 		log_line("Partie reprise au jour %d." % sim.day, "info")
@@ -128,7 +131,8 @@ func refresh() -> void:
 	top.cash.text = Sim.format_money(s.cash())
 	top.cash.add_theme_color_override("font_color", K.BAD if s.cash() < 0 else K.TEXT)
 	top.value.text = Sim.format_money(s.company_value())
-	top.share.text = "%d %%" % int(round(s.city_share * 100))
+	top.share.text = "%d %% · %d %%" % [int(round(s.city_share * 100)), int(round(s.country_share * 100))]
+	top.tier.text = s.tier_name().to_upper()
 	top.rep.text = "%d" % int(s.firms[0].reputation)
 	var evs: Array = s.active_event_labels()
 	top.events.text = "  ·  ".join(evs) if evs.size() > 0 else "Aucun événement en cours"
@@ -148,7 +152,20 @@ func refresh() -> void:
 
 func select_shop(id: int) -> void:
 	pages[1].selected_id = id
+	pages[2].selected_id = id
 	tabs.current_tab = 1
+	refresh()
+
+
+func show_staff(id: int) -> void:
+	pages[2].selected_id = id
+	tabs.current_tab = 2
+	refresh()
+
+
+func show_city(city: String) -> void:
+	pages[3].city = city
+	tabs.current_tab = 3
 	refresh()
 
 
@@ -217,10 +234,9 @@ func _dialog_panel(title: String, width: int = 560) -> PanelContainer:
 func _show_intro() -> void:
 	var p := _dialog_panel("Bienvenue chez %s" % sim.company_name)
 	var b := K.body(p)
-	b.add_child(K.note("Vous reprenez une petite échoppe dans le Faubourg. Trois enseignes se partagent la ville : La Mie Dorée, Pains & Cie et Maison Verrier.", K.TEXT, 15))
-	b.add_child(K.note("• Chaque jour, vos boulangers produisent ce que vous planifiez, puis les clients choisissent entre les boulangeries de leur quartier.\n• Le bandeau orange vous donne un objectif ; survolez « Conseil » pour savoir comment l'atteindre.\n• Des décisions importantes interrompront parfois la partie.", K.MUTED, 14))
-	b.add_child(K.note("Difficulté : %s. Victoire par la Fortune (%s), la Domination (%d %% du marché pendant %d jours) ou le Monopole." \
-		% [sim.diff.name, Sim.format_money(D.GOAL_VALUE), int(D.GOAL_SHARE * 100), D.GOAL_SHARE_DAYS], K.MUTED, 14))
+	b.add_child(K.note("Vous êtes un artisan indépendant : une échoppe dans le Faubourg de Valmont, un boulanger, une vendeuse. Face à vous, La Mie Dorée, Pains & Cie et Maison Verrier — et au-delà, six autres villes dans quatre pays.", K.TEXT, 15))
+	b.add_child(K.note("• Le Faubourg est familial : regardez la répartition des clients (onglet Boutiques) et composez votre vitrine en conséquence.\n• Le bandeau orange vous guide pas à pas ; survolez « Conseil ».\n• Recrutez avec soin (onglet Équipes) et surveillez vos rivaux : ils n'hésiteront pas à vous attaquer.", K.MUTED, 14))
+	b.add_child(K.note("Difficulté : %s. Objectif ultime : devenir un Empire mondial de la boulangerie." % sim.diff.name, K.MUTED, 14))
 	var row := K.hbox()
 	row.add_child(K.spacer())
 	row.add_child(K.button("C'est parti !", func(): _close_modal()))
@@ -291,7 +307,7 @@ func _show_options() -> void:
 
 
 func _show_victory(kind: String) -> void:
-	var names := {"fortune": "Fortune", "domination": "Domination", "monopole": "Monopole"}
+	var names := {"fortune": "Fortune", "domination": "Domination", "monopole": "Monopole", "empire": "Empire"}
 	var p := _dialog_panel("Victoire : %s !" % names[kind])
 	var b := K.body(p)
 	b.add_child(K.note("Objectif « %s » atteint au jour %d. Vous pouvez continuer pour viser les autres victoires et améliorer votre score, ou prendre votre retraite maintenant." \
@@ -326,10 +342,11 @@ func _show_summary(retired: bool) -> void:
 	b.add_child(grid)
 	var st: Dictionary = sim.stats
 	var lines := [
+		["Statut atteint", sim.tier_name()],
 		["Valeur de l'entreprise", Sim.format_money(sim.company_value())],
 		["Valeur maximale atteinte", Sim.format_money(st.get("max_value", 0.0))],
 		["Part de marché maximale", "%d %%" % int(st.get("max_share", 0.0) * 100)],
-		["Boutiques (max.)", str(st.get("max_shops", 1))],
+		["Points de vente (max.)", str(st.get("max_shops", 1))],
 		["Chiffre d'affaires cumulé", Sim.format_money(st.get("total_revenue", 0.0))],
 		["Contrats honorés", str(st.get("contracts", 0))],
 		["Rachats", str(st.get("acquisitions", 0))],
@@ -372,10 +389,19 @@ func _build() -> void:
 	bar.add_child(K.label("FOURNIL", K.ACCENT, 22))
 	top.company = K.label("", K.TEXT, 15)
 	bar.add_child(top.company)
-	top.day = K.label("", K.MUTED, 14)
-	bar.add_child(top.day)
+	var badge := PanelContainer.new()
+	var bs := StyleBoxFlat.new()
+	bs.bg_color = K.ACCENT.darkened(0.55)
+	bs.set_corner_radius_all(10)
+	bs.content_margin_left = 8
+	bs.content_margin_right = 8
+	badge.add_theme_stylebox_override("panel", bs)
+	top.tier = K.label("", K.ACCENT.lightened(0.4), 11)
+	badge.add_child(top.tier)
+	badge.tooltip_text = "Statut de l'entreprise (onglet Expansion)"
+	bar.add_child(badge)
 	bar.add_child(K.spacer())
-	for item in [["Trésorerie", "cash"], ["Valeur", "value"], ["Part de marché", "share"], ["Réputation", "rep"]]:
+	for item in [["Trésorerie", "cash"], ["Valeur", "value"], ["Part ville · pays", "share"], ["Réputation", "rep"]]:
 		var box := K.hbox(6)
 		box.add_child(K.label(item[0], K.MUTED, 12))
 		top[item[1]] = K.label("", K.TEXT, 17)
@@ -385,6 +411,9 @@ func _build() -> void:
 	# Ligne 2 : événements et temps
 	var bar2 := K.hbox(8)
 	root.add_child(bar2)
+	top.day = K.label("", K.TEXT, 14)
+	bar2.add_child(top.day)
+	bar2.add_child(K.gap(10))
 	top.events = K.label("", K.ACCENT, 13)
 	top.events.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.events.clip_text = true
@@ -470,32 +499,30 @@ func _help_page() -> Control:
 	txt.fit_content = true
 	txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	txt.add_theme_font_size_override("normal_font_size", 14)
-	txt.text = """[color=#e0a458][b]Le marché[/b][/color]
-La ville compte 6 quartiers aux profils très différents (population, pouvoir d'achat, goûts, saisonnalité). Dans chaque quartier, les clients choisissent entre les boulangeries présentes selon le [b]prix[/b] (comparé à la référence du quartier), la [b]qualité[/b], la [b]réputation[/b], la [b]taille[/b] de la boutique et le [b]marketing[/b].
+	txt.text = """[color=#e0a458][b]Les clients[/b][/color]
+Chaque quartier mélange quatre types de clients : [b]pressés[/b] (rapidité, snacking, viennoiseries), [b]familles[/b] (prix, gros volumes de pain), [b]gourmets[/b] (qualité, spécialités, pâtisserie fine) et [b]touristes[/b] (cadre, spécialités, glaces l'été). Pour chaque produit, chaque type de client choisit entre les boutiques qui le proposent selon le prix (comparé au prix jugé normal pour leur positionnement), la qualité, le cadre, le choix en vitrine, la fidélité, l'emplacement et le service.
 
-[color=#e0a458][b]Chaque jour[/b][/color]
-• Vos boulangers produisent les quantités prévues, plus les commandes des clients pros (servis en priorité).
-• Les invendus sont perdus ; les ruptures et les prix abusifs font baisser la réputation.
-• Le gérant d'une boutique ajuste automatiquement la production à la demande.
+[color=#e0a458][b]Votre boutique[/b][/color]
+• [b]Positionnement[/b] discount, traditionnel ou haut de gamme : il décide des clients que vous attirez et du prix qu'ils jugent normal.
+• [b]Vitrine[/b] limitée (4 à 12 produits selon la taille) : composez-la pour votre clientèle. Les produits de saison ne se vendent qu'à leur saison.
+• [b]Fidélité[/b] : elle se gagne en servant bien à un prix juste, se perd en cas de ruptures ou de hausses, et se renforce avec la carte de fidélité.
+• [b]Emplacement et bail[/b] : chaque emplacement a son passage et son loyer ; les baux se renégocient, parfois sous la pression d'un rival.
 
-[color=#e0a458][b]Contrats professionnels[/b][/color]
-Hôtels, cantines et bureaux proposent des livraisons quotidiennes à prix négocié. Chaque unité manquante coûte une pénalité ; un contrat honoré à 90 %% rapporte de la réputation. Livrer hors du quartier du client coûte 10 %% du prix.
+[color=#e0a458][b]Vos équipes[/b][/color]
+Chaque employé a une compétence, un salaire, un moral et une fatigue. Un chef boulanger améliore la qualité de sa boutique, un gérant pilote la production. Sous-payés ou surmenés, les employés démissionnent — ou cèdent aux offres des rivaux.
 
-[color=#e0a458][b]Les concurrents[/b][/color]
-• [b]La Mie Dorée[/b] (équilibrée), [b]Pains & Cie[/b] (discount, réagit vite aux baisses de prix), [b]Maison Verrier[/b] (haut de gamme, vise les quartiers riches).
-• Ils fixent leurs prix, s'agrandissent, ouvrent ou ferment des boutiques, se rachètent entre eux et peuvent faire faillite.
-• Une [b]étude de marché[/b] révèle leur trésorerie, leur rentabilité et les parts de marché détaillées.
+[color=#e0a458][b]Achats[/b][/color]
+Choisissez vos fournisseurs (prix, qualité, fiabilité). Les ingrédients se périment et l'entrepôt de chaque ville a une capacité limitée.
 
-[color=#e0a458][b]Décisions[/b][/color]
-De temps en temps, un dilemme met la partie en pause : contrat fournisseur, revendication salariale, proposition d'entente sur les prix… Pesez bien les risques.
+[color=#e0a458][b]Rivaux[/b][/color]
+Chaque enseigne a un patron, une stratégie et une rivalité envers vous. Au-delà de 45, elle passe à l'attaque : guerre des prix, ouverture à côté de vous, débauchage, exclusivité avec votre fournisseur, dénigrement, surenchère sur vos baux. L'étude de marché révèle leurs intentions une semaine à l'avance ; ripostez par une trêve, une campagne comparative ou une plainte.
 
-[color=#e0a458][b]Monopole et régulation[/b][/color]
-Au-delà de 45 %% de part de marché, l'Autorité de la concurrence enquête : prix nettement au-dessus de la référence = amende. Une entente secrète peut être découverte. Un quartier où vous êtes seul et cher attire de nouveaux entrants.
+[color=#e0a458][b]Croissance[/b][/color]
+Indépendant → Chaîne locale (laboratoire central, fidélité, autres villes) → Enseigne régionale (franchise) → Enseigne nationale (centrale d'achat, international) → Multinationale → Empire mondial. Les emplacements libres se raréfient : rachetez des boutiques ou des enseignes — sauf là où vous dépassez déjà 40 %% du marché, l'Autorité de la concurrence s'y oppose. Les frais de siège augmentent plus vite que le réseau.
 
 [color=#e0a458][b]Victoire et score[/b][/color]
-• [b]Fortune[/b] : valeur de l'entreprise ≥ %s · [b]Domination[/b] : ≥ %d %% du marché pendant %d jours · [b]Monopole[/b] : plus aucun concurrent.
-• Le score tient compte de la valeur, de la part de marché, de la réputation, des victoires, de la difficulté et de la rapidité. Prenez votre retraite (menu) pour l'enregistrer.
-• Cinq jours consécutifs avec une trésorerie négative : faillite.
+• [b]Empire[/b] : 4 pays et 50 points de vente · [b]Fortune[/b] : valeur ≥ %s · [b]Domination[/b] : ≥ %d %% du marché national pendant %d jours · [b]Monopole[/b] : plus aucun concurrent dans votre ville d'origine.
+• Prenez votre retraite (menu) pour enregistrer votre score. Cinq jours de trésorerie négative : faillite.
 
 [color=#8a8f9c]Raccourcis : Espace pause · 1-4 vitesse · N jour suivant · Échap menu[/color]""" \
 		% [Sim.format_money(D.GOAL_VALUE), int(D.GOAL_SHARE * 100), D.GOAL_SHARE_DAYS]
